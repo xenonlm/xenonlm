@@ -1,0 +1,9 @@
+tokenizers
+safetensors
+ctranslate2
+numpy
+httpx
+pillow
+geonamescache
+faster-whisper
+pyjwt[crypto]

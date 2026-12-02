@@ -1,0 +1,8 @@
+<!doctype html>
+<meta charset="utf-8"><meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Preview</title>
+<script>
+// shows the HTML the chat sends it. This page is loaded in a sandboxed frame (no same-origin access) with its own strict policy: no network, no cookies, no storage.
+addEventListener("message", (e) => { if (e.source !== parent || typeof e.data !== "string" || e.data.length > 200000) return; document.open(); document.write(e.data); document.close(); const st = document.createElement("style"); st.textContent = "html,body{scrollbar-width:none}::-webkit-scrollbar{display:none}"; (document.head || document.documentElement).appendChild(st); const none = (el) => !el || getComputedStyle(el).backgroundColor === "rgba(0, 0, 0, 0)" && getComputedStyle(el).backgroundImage === "none"; if (none(document.documentElement) && none(document.body)) document.documentElement.style.background = "#fff"; });
+parent.postMessage("ready", "*");
+</script>

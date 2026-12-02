@@ -1,0 +1,1 @@
+{"id": "haythamidk/xenon-nano-ftrain-smoke", "title": "xenon nano ftrain smoke", "code_file": "run.py", "language": "python", "kernel_type": "script", "is_private": true, "enable_gpu": true, "enable_internet": false, "dataset_sources": ["haythamidk/xenon-nano-code", "haythamidk/xenon-nano-base"], "competition_sources": [], "kernel_sources": []}

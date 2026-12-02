@@ -1,0 +1,43 @@
+# Secrets and keys
+credentials/
+signing/
+.secrets/
+.env
+.env.*
+*.jks
+*.keystore
+*.pem
+*.p12
+*.pass
+*_token
+*_key
+kaggle.json
+.modal.toml
+.dev.vars
+.wrangler/
+
+# Private data and datasets (they live on Kaggle and stay out of git)
+private/
+mine_*.jsonl
+*.jsonl
+
+# Binaries and model weights
+*.apk
+*.aab
+*.safetensors
+*.pt
+*.pth
+*.bin
+*.gguf
+*.onnx
+*.ckpt
+
+# Generated and local files
+node_modules/
+__pycache__/
+*.pyc
+out/
+build/
+.gradle/
+*.log
+.DS_Store

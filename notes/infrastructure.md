@@ -9,7 +9,7 @@ Last verified: 2026-12-02
 
 ## Hugging Face
 - Space `haythamuwu/nano`: public on purpose (a private Space breaks the API). Model repo mounted read-only at `/model`.
-- Space variable names: GRADIO_SSR_MODE, MODEL_ID, SUPABASE_URL, SUPABASE_PUBLISHABLE_KEY, XENON_FORMAT (must be `nano`), XENON_CTX (1024), XENON_MAX_REPLY (160, 154M only), XENON_THREADS (8), XENON_V2_CALC (0). Secret names: SUPABASE_SECRET_KEY, TAVILY_API_KEY.
+- Space variable names: GRADIO_SSR_MODE, MODEL_ID, SUPABASE_URL, SUPABASE_PUBLISHABLE_KEY, XENON_FORMAT (no longer read; the backend is Nano-only), XENON_CTX (1024), XENON_MAX_REPLY (160, 154M only), XENON_THREADS (8), XENON_V2_CALC (0). Secret names: SUPABASE_SECRET_KEY, TAVILY_API_KEY.
 - The live 412M is configured through legacy `XENON_V2_*` and `XENON_SECOND_*` names.
 - Private repos: `xenon-nano` (live weights), `xenon-nano-v2-base-ckpt` (4.9 GB base checkpoint), `xenon-nano-154m-archive`.
 

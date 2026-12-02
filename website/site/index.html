@@ -1,0 +1,62 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+  <meta name="theme-color" content="#000000">
+  <title>XenonLM</title>
+  <link rel="canonical" href="https://xenonlm.com/">
+  <link rel="icon" type="image/png" sizes="32x32" href="/xenon-32.png?v=%%V%%">
+  <link rel="icon" type="image/png" sizes="192x192" href="/xenon-192.png?v=%%V%%">
+  <link rel="apple-touch-icon" href="/xenon-180.png?v=%%V%%">
+  <meta name="description" content="⠀">
+  <meta property="og:description" content="⠀">
+  <meta name="twitter:description" content="⠀">
+  <meta property="og:type" content="website">
+  <meta property="og:site_name" content="XenonLM">
+  <meta property="og:title" content="XenonLM">
+  <meta property="og:url" content="https://xenonlm.com/">
+  <meta property="og:image" content="https://xenonlm.com/og.jpg?v=%%V%%">
+  <meta property="og:image:width" content="1200"><meta property="og:image:height" content="1200">
+  <meta name="twitter:card" content="summary">
+  <link rel="manifest" href="/manifest.webmanifest?v=%%V%%">
+  <link rel="stylesheet" href="/site.css?v=%%V%%">
+  <script src="/landing.js?v=%%V%%" defer></script>
+</head>
+<body>
+  <main class="one">
+    <h1>XenonLM</h1>
+    <div class="stack">
+      <a class="btn primary" href="/app">Open the web app</a>
+      <a class="btn" href="/xenonlm.apk" download="XenonLM.apk">Download for Android <small>v2.9.2</small></a>
+      <button class="btn ghost" id="open-privacy" type="button">Privacy policy</button>
+      <a class="btn ghost" href="https://ko-fi.com/haytham_idk" target="_blank" rel="noopener">Support Xenon</a>
+    </div>
+  </main>
+
+  <dialog id="privacy" class="sheet" aria-labelledby="p-title">
+    <div class="sheet-body">
+      <div class="sheet-head"><h2 id="p-title">Privacy policy</h2><button class="x" type="button" data-close aria-label="Close"><svg viewBox="0 0 24 24"><path d="M6 6l12 12M18 6 6 18"/></svg></button></div>
+      <p class="upd">Last updated: 27 November 2026. XenonLM (the "Service") displays no advertising, uses no analytics, tracking scripts or cookies, and does not sell user data or share it for marketing.</p>
+      <h3>Data stored</h3>
+      <ul>
+        <li><b>Account:</b> email address, password (as a one-way hash only), and registration and last sign-in times, held by Supabase in Mumbai, India, until the account is deleted.</li>
+        <li><b>Sign-in sessions:</b> for each device, a session token, IP address and browser type, held by Supabase until sign-out, session expiry or account deletion.</li>
+        <li><b>Profile:</b> display name and picture, held by Supabase until changed or the account is deleted. The picture has a hard-to-guess public address without access control.</li>
+        <li><b>Chat content:</b> chat titles, all messages and AI replies, attached file text, transcripts of sent audio, and any web search queries and results, held by Supabase until the chat or account is deleted.</li>
+        <li><b>Local storage on the device:</b> the login session, chat list, recent messages, drafts and settings, held in the browser until sign-out.</li>
+        <li><b>Approximate location and time:</b> with each message the app sends your local time and time zone, and your approximate place (country and city, derived from your connection by Cloudflare) so Xenon can answer things like the weather. It is used for that message only and is never stored or logged.</li>
+        <li><b>Transient processing:</b> the AI server holds conversations in memory only and discards a chat's working memory within 20 minutes. Voice audio is transcribed in memory and never stored. The AI server logs errors and timings, never message text.</li>
+      </ul>
+      <h3>Recipients</h3>
+      <p>Supabase hosts accounts, data and files; Hugging Face hosts the AI model and speech transcription; Cloudflare delivers the website. Tavily performs web search only when the user enables it (it is off by default) and receives only AI-generated search words; no email address or name is sent. These providers may keep ordinary request logs under their own policies. Chats are not used to train the AI model.</p>
+      <h3>Deletion and control</h3>
+      <p>A chat deleted from the chat menu is removed immediately. Deleting the account (Profile, then Delete account, with the password) removes the login, sessions, profile, picture, chats and messages. Provider backups or logs may briefly retain copies. Signing out clears the copy on that device.</p>
+      <h3>Security</h3>
+      <p>Data is transmitted over HTTPS, each account can access only its own records, and signing out requires the password. The Service is operated by an individual (the "operator"), who has technical access to the database but does not read users' chats.</p>
+      <h3>Terms of use</h3>
+      <p>The Service is free and provided "as is", without warranty. The AI model is small, may produce incorrect or incomplete output, and does not provide medical, legal, financial or psychological advice. The Service is not intended for children under 13.</p>
+    </div>
+  </dialog>
+</body>
+</html>

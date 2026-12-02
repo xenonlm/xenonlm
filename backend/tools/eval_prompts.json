@@ -1,0 +1,276 @@
+[
+ {
+  "cat": "chat",
+  "q": "hey"
+ },
+ {
+  "cat": "chat",
+  "q": "how are you?"
+ },
+ {
+  "cat": "chat",
+  "q": "what's your name?"
+ },
+ {
+  "cat": "chat",
+  "q": "who made you?"
+ },
+ {
+  "cat": "chat",
+  "q": "tell me a joke"
+ },
+ {
+  "cat": "chat",
+  "q": "i'm bored"
+ },
+ {
+  "cat": "chat",
+  "q": "thanks!"
+ },
+ {
+  "cat": "chat",
+  "q": "good night"
+ },
+ {
+  "cat": "facts",
+  "q": "what is the capital of France?",
+  "expect": [
+   "paris"
+  ]
+ },
+ {
+  "cat": "facts",
+  "q": "what is the capital of Japan?",
+  "expect": [
+   "tokyo"
+  ]
+ },
+ {
+  "cat": "facts",
+  "q": "how many legs does a spider have?",
+  "expect": [
+   "8",
+   "eight"
+  ]
+ },
+ {
+  "cat": "facts",
+  "q": "what color is the sky on a clear day?",
+  "expect": [
+   "blue"
+  ]
+ },
+ {
+  "cat": "facts",
+  "q": "what is the biggest planet in our solar system?",
+  "expect": [
+   "jupiter"
+  ]
+ },
+ {
+  "cat": "facts",
+  "q": "how many days are in a week?",
+  "expect": [
+   "7",
+   "seven"
+  ]
+ },
+ {
+  "cat": "facts",
+  "q": "what is the opposite of hot?",
+  "expect": [
+   "cold"
+  ]
+ },
+ {
+  "cat": "facts",
+  "q": "which animal says meow?",
+  "expect": [
+   "cat"
+  ]
+ },
+ {
+  "cat": "facts",
+  "q": "what planet do we live on?",
+  "expect": [
+   "earth"
+  ]
+ },
+ {
+  "cat": "facts",
+  "q": "how many months are in a year?",
+  "expect": [
+   "12",
+   "twelve"
+  ]
+ },
+ {
+  "cat": "facts",
+  "q": "what is frozen water called?",
+  "expect": [
+   "ice"
+  ]
+ },
+ {
+  "cat": "facts",
+  "q": "what do bees make?",
+  "expect": [
+   "honey"
+  ]
+ },
+ {
+  "cat": "math",
+  "q": "what is 2 + 2?",
+  "expect": [
+   "4",
+   "four"
+  ]
+ },
+ {
+  "cat": "math",
+  "q": "what is 10 minus 3?",
+  "expect": [
+   "7",
+   "seven"
+  ]
+ },
+ {
+  "cat": "math",
+  "q": "what is 5 times 6?",
+  "expect": [
+   "30",
+   "thirty"
+  ]
+ },
+ {
+  "cat": "math",
+  "q": "what is half of 20?",
+  "expect": [
+   "10",
+   "ten"
+  ]
+ },
+ {
+  "cat": "math",
+  "q": "which is bigger, 9 or 12?",
+  "expect": [
+   "12",
+   "twelve"
+  ]
+ },
+ {
+  "cat": "language",
+  "q": "what is the plural of mouse?",
+  "expect": [
+   "mice"
+  ]
+ },
+ {
+  "cat": "language",
+  "q": "what is the past tense of run?",
+  "expect": [
+   "ran"
+  ]
+ },
+ {
+  "cat": "language",
+  "q": "fix this sentence: i is happy",
+  "expect": [
+   "i am happy",
+   "i'm happy"
+  ]
+ },
+ {
+  "cat": "language",
+  "q": "what is a synonym for happy?",
+  "expect": [
+   "glad",
+   "joy",
+   "cheerful",
+   "pleased",
+   "content",
+   "delighted"
+  ]
+ },
+ {
+  "cat": "language",
+  "q": "what rhymes with cat?",
+  "expect": [
+   "hat",
+   "bat",
+   "mat",
+   "rat",
+   "sat",
+   "fat"
+  ]
+ },
+ {
+  "cat": "language",
+  "q": "how do you spell because?",
+  "expect": [
+   "b-e-c-a-u-s-e",
+   "b e c a u s e",
+   "because"
+  ]
+ },
+ {
+  "cat": "language",
+  "q": "how do you say hello in Spanish?",
+  "expect": [
+   "hola"
+  ]
+ },
+ {
+  "cat": "language",
+  "q": "what does the word big mean?",
+  "expect": [
+   "large",
+   "huge",
+   "great",
+   "size"
+  ]
+ },
+ {
+  "cat": "language",
+  "q": "finish the sentence: the sun rises in the",
+  "expect": [
+   "east"
+  ]
+ },
+ {
+  "cat": "language",
+  "q": "which is right: their, there or they're? ___ going to the park.",
+  "expect": [
+   "they're",
+   "they are"
+  ]
+ },
+ {
+  "cat": "slang and typos",
+  "q": "wut r u doin"
+ },
+ {
+  "cat": "slang and typos",
+  "q": "idk man im so tired lol"
+ },
+ {
+  "cat": "slang and typos",
+  "q": "pls help me i cant sleep"
+ },
+ {
+  "cat": "slang and typos",
+  "q": "wats ur fav color"
+ },
+ {
+  "cat": "slang and typos",
+  "q": "u there?"
+ },
+ {
+  "cat": "slang and typos",
+  "q": "bruh that was so funny"
+ },
+ {
+  "cat": "slang and typos",
+  "q": "hru"
+ }
+]

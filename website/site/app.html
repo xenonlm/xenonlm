@@ -1,0 +1,220 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover, interactive-widget=resizes-content">
+  <meta name="theme-color" content="#000000">
+  <title>XenonLM</title>
+  <meta name="description" content="XenonLM: a small language model you can talk to.">
+  <link rel="canonical" href="https://xenonlm.com/app">
+  <meta name="robots" content="noindex">
+  <link rel="icon" type="image/png" sizes="32x32" href="/xenon-32.png?v=%%V%%">
+  <link rel="icon" type="image/png" sizes="192x192" href="/xenon-192.png?v=%%V%%">
+  <link rel="apple-touch-icon" href="/xenon-180.png?v=%%V%%">
+  <meta name="mobile-web-app-capable" content="yes">
+  <meta name="apple-mobile-web-app-capable" content="yes">
+  <meta name="apple-mobile-web-app-title" content="XenonLM">
+  <meta name="apple-mobile-web-app-status-bar-style" content="black">
+  <link rel="manifest" href="/manifest.webmanifest?v=%%V%%">
+  <link rel="preconnect" href="%%SUPABASE_URL%%" crossorigin>
+  <link rel="preconnect" href="https://haythamuwu-nano.hf.space" crossorigin>
+  <link rel="stylesheet" href="/style.css?v=%%V%%">
+  <link rel="preload" as="script" href="/vendor/supabase.js?v=%%V%%">
+  <link rel="modulepreload" href="/app.js?v=%%V%%">
+</head>
+<body>
+  <div id="splash" class="splash" aria-hidden="true"><i></i></div>
+  <div id="sync" class="sync" hidden aria-hidden="true"></div>
+  <!-- icon sprite -->
+  <svg width="0" height="0" class="sprite" aria-hidden="true">
+    <defs>
+      <symbol id="i-menu" viewBox="0 0 24 24"><path d="M4 7h16M4 12h10M4 17h16"/></symbol>
+      <symbol id="i-compose" viewBox="0 0 24 24"><path d="M20 12a8 8 0 0 1-11.6 7.1L4 20l1-4.1A8 8 0 1 1 20 12Z"/><path d="M12 8.5v7M8.5 12h7"/></symbol>
+      <symbol id="i-globe" viewBox="0 0 24 24"><circle cx="12" cy="12" r="9"/><path d="M3 12h18M12 3c2.6 2.8 3.9 5.8 3.9 9s-1.300 6.200-3.900 9c-2.600-2.800-3.900-5.800-3.900-9S9.400 5.800 12 3z"/></symbol>
+      <symbol id="i-link" viewBox="0 0 24 24"><path d="M10 14a4 4 0 0 0 5.700 0l3-3a4 4 0 0 0-5.700-5.700l-1 1M14 10a4 4 0 0 0-5.700 0l-3 3a4 4 0 0 0 5.700 5.700l1-1"/></symbol>
+      <symbol id="i-plus" viewBox="0 0 24 24"><path d="M12 5v14M5 12h14"/></symbol>
+      <symbol id="i-up" viewBox="0 0 24 24"><path d="M12 19V5M6 11l6-6 6 6"/></symbol>
+      <symbol id="i-stop" viewBox="0 0 24 24"><rect x="7" y="7" width="10" height="10" rx="2"/></symbol>
+      <symbol id="i-chev" viewBox="0 0 24 24"><path d="m7 10 5 5 5-5"/></symbol>
+      <symbol id="i-check" viewBox="0 0 24 24"><path d="m5 12.5 4.5 4.5L19 7.5"/></symbol>
+      <symbol id="i-sliders" viewBox="0 0 24 24"><path d="M4 7h10M18 7h2M4 17h4M12 17h8"/><circle cx="16" cy="7" r="2"/><circle cx="10" cy="17" r="2"/></symbol>
+      <symbol id="i-copy" viewBox="0 0 24 24"><rect x="9" y="9" width="11" height="11" rx="2.5"/><path d="M15 9V6.5A2.5 2.5 0 0 0 12.5 4h-6A2.5 2.5 0 0 0 4 6.5v6A2.5 2.5 0 0 0 6.5 15H9"/></symbol>
+      <symbol id="i-redo" viewBox="0 0 24 24"><path d="M20 11a8 8 0 1 0-2.3 5.7"/><path d="M20 4v7h-7"/></symbol>
+      <symbol id="i-edit" viewBox="0 0 24 24"><path d="M16.5 3.5a2.1 2.1 0 0 1 3 3L7 19l-4 1 1-4Z"/></symbol>
+      <symbol id="i-dots" viewBox="0 0 24 24"><circle cx="6" cy="12" r="1.2"/><circle cx="12" cy="12" r="1.2"/><circle cx="18" cy="12" r="1.2"/></symbol>
+      <symbol id="i-x" viewBox="0 0 24 24"><path d="M6 6l12 12M18 6 6 18"/></symbol>
+      <symbol id="i-trash" viewBox="0 0 24 24"><path d="M4 7h16M9 7V4.5h6V7M6.5 7l1 13h9l1-13"/></symbol>
+      <symbol id="i-file" viewBox="0 0 24 24"><path d="M14 3H7a2 2 0 0 0-2 2v14a2 2 0 0 0 2 2h10a2 2 0 0 0 2-2V8Z"/><path d="M14 3v5h5M9 13h6M9 17h4"/></symbol>
+      <symbol id="i-camera" viewBox="0 0 24 24"><path d="M4 8.5A2.5 2.5 0 0 1 6.5 6H8l1.5-2h5L16 6h1.5A2.5 2.5 0 0 1 20 8.5v8a2.5 2.5 0 0 1-2.5 2.5h-11A2.5 2.5 0 0 1 4 16.5Z"/><circle cx="12" cy="12.5" r="3.5"/></symbol>
+      <symbol id="i-out" viewBox="0 0 24 24"><path d="M15 4h3a2 2 0 0 1 2 2v12a2 2 0 0 1-2 2h-3M10 16l-4-4 4-4M6 12h10"/></symbol>
+      <symbol id="i-eye" viewBox="0 0 24 24"><path d="M2.5 12S6 5.5 12 5.5 21.500 12 21.500 12 18 18.500 12 18.500 2.500 12 2.500 12Z"/><circle cx="12" cy="12" r="3"/></symbol>
+      <symbol id="i-eye-off" viewBox="0 0 24 24"><path d="M3 3l18 18M10.600 5.700A9.500 9.500 0 0 1 12 5.500C18 5.500 21.500 12 21.500 12a17 17 0 0 1-3 3.900M6.200 6.800A16.500 16.500 0 0 0 2.500 12S6 18.500 12 18.500c1.500 0 2.800-.4 4-1M9.900 9.900a3 3 0 0 0 4.200 4.200"/></symbol>
+      <symbol id="i-mic" viewBox="0 0 24 24"><rect x="9" y="3" width="6" height="11" rx="3"/><path d="M5.500 11.500a6.500 6.500 0 0 0 13 0M12 18v3M8.500 21h7"/></symbol>
+      <symbol id="i-gear" viewBox="0 0 24 24"><circle cx="12" cy="12" r="3"/><circle cx="12" cy="12" r="6.6"/><path d="M12 3v2.4M12 18.6V21M3 12h2.4M18.6 12H21M5.6 5.6l1.7 1.7M16.7 16.7l1.7 1.7M5.6 18.4l1.7-1.7M16.7 7.3l1.7-1.7"/></symbol>
+      <symbol id="i-user" viewBox="0 0 24 24"><circle cx="12" cy="8.5" r="3.5"/><path d="M5 19.5c1.3-3.3 4-5 7-5s5.7 1.7 7 5"/></symbol>
+    </defs>
+  </svg>
+
+  <!-- sign in -->
+  <section id="auth" class="auth" hidden>
+    <div class="auth-card">
+      <h1 class="wordmark">XenonLM</h1>
+      <form id="auth-form" autocomplete="on">
+        <input id="auth-email" type="email" required autocomplete="email" placeholder="Email" aria-label="Email">
+        <div class="pw"><input id="auth-pass" type="password" required minlength="6" autocomplete="current-password" placeholder="Password" aria-label="Password"><button type="button" class="eye" data-eye="auth-pass" aria-label="Show password"><svg><use href="#i-eye"/></svg></button></div>
+        <p class="error" id="auth-error" role="alert"></p>
+        <button class="btn primary wide" id="auth-submit" type="submit">Sign in</button>
+        <div class="auth-links"><button type="button" class="text-btn" id="auth-toggle">Create an account</button><a class="text-btn center-link" href="/#privacy" target="_blank" rel="noopener">Privacy policy</a></div>
+      </form>
+    </div>
+  </section>
+
+  <!-- app -->
+  <div id="app" class="app" hidden>
+    <aside id="sidebar" class="sidebar" aria-label="Chats">
+      <div class="side-head">
+        <span class="wordmark small">XenonLM</span>
+        <button class="icon-btn" id="new-chat" aria-label="New chat" title="New chat"><svg><use href="#i-compose"/></svg></button>
+      </div>
+      <nav id="chat-list" class="chat-list"></nav>
+      <div class="side-foot">
+        <button class="me" id="open-profile">
+        <img id="me-avatar" class="avatar" alt="">
+        <span id="me-name" class="me-name">You</span>
+      </button>
+        <button class="icon-btn" id="open-settings" type="button" aria-label="Settings" title="Settings"><svg><use href="#i-gear"/></svg><i class="dot-badge" id="upd-dot" hidden></i></button>
+      </div>
+    </aside>
+    <div id="scrim" class="scrim"></div>
+
+    <main class="main">
+      <header class="topbar">
+        <button class="icon-btn" id="open-side" aria-label="Open chats"><svg><use href="#i-menu"/></svg></button>
+        <span class="top-title" id="top-title"></span>
+        <button class="icon-btn" id="top-new" aria-label="New chat"><svg><use href="#i-compose"/></svg></button>
+      </header>
+
+      <div id="net-banner" class="net-banner" role="status" hidden><span id="net-text"></span><button type="button" class="net-retry" id="net-retry">Retry</button></div>
+      <section id="messages" class="messages" aria-live="polite"></section>
+
+      <div class="dock">
+        <div id="full-banner" class="full-banner" hidden>
+          <span>This chat is full.</span>
+          <button class="btn primary small" id="full-new">New chat</button>
+        </div>
+        <form id="composer" class="composer">
+          <div id="rec-bar" class="rec-bar" hidden>
+            <button type="button" class="rec-x" id="rec-cancel" aria-label="Cancel"><svg><use href="#i-x"/></svg></button>
+            <div class="rec-mid"><div class="wave" id="wave"></div><span class="rec-dot" id="rec-dot" hidden></span><span class="rec-label" id="rec-label"></span></div>
+            <span class="rec-time" id="rec-time">0:00</span>
+            <button type="button" class="send" id="rec-done" aria-label="Done"><svg><use href="#i-check"/></svg></button>
+          </div>
+          <div id="edit-row" class="edit-row" hidden><svg><use href="#i-edit"/></svg><span>Editing message</span><button type="button" class="chip-x" id="edit-cancel" aria-label="Cancel edit"><svg><use href="#i-x"/></svg></button></div>
+          <div id="attach-row" class="attach-row" hidden></div>
+          <textarea id="input" rows="1" placeholder="Message" maxlength="8000" aria-label="Message"></textarea>
+          <div class="tools">
+            <div class="plus-wrap">
+              <button type="button" class="tool-btn" id="plus" aria-label="Add" aria-haspopup="menu" aria-expanded="false" title="Add"><svg><use href="#i-plus"/></svg></button>
+              <div class="menu plus-menu" id="plus-menu" role="menu" hidden>
+                <button type="button" class="menu-item" id="m-file" role="menuitem"><svg><use href="#i-file"/></svg><span>Upload a file</span></button>
+                <button type="button" class="menu-item" id="m-web" role="menuitemcheckbox" aria-checked="false" hidden><svg><use href="#i-globe"/></svg><span>Web search</span><i class="switch"></i></button>
+              </div>
+            </div>
+            <input id="file" type="file" hidden accept=".txt,.md,.markdown,.csv,.tsv,.json,.jsonl,.xml,.html,.htm,.log,.yaml,.yml,.ini,.toml,.srt,.vtt,.pdf,.mp3,.wav,.m4a,.aac,.ogg,.oga,.opus,.flac,.weba,text/plain,text/markdown,text/csv,application/pdf,application/json,audio/*">
+            <div class="model-wrap">
+              <button type="button" class="model-btn" id="model-btn" aria-label="Model" aria-haspopup="menu" aria-expanded="false"><span id="model-name">Xenon-Nano</span></button>
+              <div class="menu model-menu" id="model-menu" role="menu" hidden></div>
+            </div>
+            <span class="grow"></span>
+            <button type="button" class="tool-btn mic" id="mic" aria-label="Dictate" title="Dictate"><svg><use href="#i-mic"/></svg></button>
+            <button class="send" id="send" type="submit" aria-label="Send" disabled><svg><use href="#i-up"/></svg></button>
+          </div>
+        </form>
+      </div>
+    </main>
+  </div>
+
+  <!-- chat row menu -->
+  <div class="menu floating" id="row-menu" role="menu" hidden>
+    <button type="button" class="menu-item" id="row-rename"><svg><use href="#i-edit"/></svg><span>Rename</span></button>
+    <button type="button" class="menu-item danger" id="row-delete"><svg><use href="#i-trash"/></svg><span>Delete</span></button>
+  </div>
+
+  <!-- settings -->
+  <dialog id="preview-dlg" class="sheet preview-sheet">
+    <div class="sheet-body">
+      <div class="sheet-head"><h2>Preview</h2><button class="icon-btn" data-close aria-label="Close"><svg><use href="#i-x"/></svg></button></div>
+      <div id="preview-box" class="preview-box"></div>
+    </div>
+  </dialog>
+  <dialog id="settings-dlg" class="sheet">
+    <div class="sheet-body">
+      <div class="sheet-head"><h2>Settings</h2><button class="icon-btn" data-close aria-label="Close"><svg><use href="#i-x"/></svg></button></div>
+      <div id="set-app" hidden>
+        <h3 class="set-h">App</h3>
+        <div class="set-row"><span>Version</span><b id="set-ver"></b></div>
+        <div class="set-row"><span id="upd-text">Checking for updates…</span><button class="btn small" id="upd-btn" type="button" hidden>Update</button></div>
+        <div class="upd-bar" id="upd-bar" hidden><i id="upd-fill"></i></div>
+        <h3 class="set-h">Notifications</h3>
+        <button type="button" class="menu-item" id="set-notif" role="switch" aria-checked="true"><span>Reply notifications<small>Get a ping when Xenon finishes and you are not in that chat</small></span><i class="switch"></i></button>
+      </div>
+      <h3 class="set-h">Support</h3>
+      <a class="menu-item" href="https://ko-fi.com/haytham_idk" target="_blank" rel="noopener"><span>Support Xenon<small>A one-person project on free compute. Any support helps it grow.</small></span></a>
+    </div>
+  </dialog>
+
+  <!-- profile -->
+  <dialog id="profile-dlg" class="sheet">
+    <div class="sheet-body">
+      <div class="sheet-head"><h2>Profile</h2><button class="icon-btn" data-close aria-label="Close"><svg><use href="#i-x"/></svg></button></div>
+      <button type="button" class="pfp-big" id="pfp-pick" aria-label="Change picture">
+        <img id="pfp-preview" alt="">
+        <span class="pfp-cam"><svg><use href="#i-camera"/></svg></span>
+        <span class="pfp-spin" id="pfp-spin" hidden></span>
+      </button>
+      <input id="pfp-file" type="file" accept="image/png,image/jpeg,image/gif,image/webp" hidden>
+      <div class="pfp-menu-wrap"><div class="menu pfp-menu" id="pfp-menu" role="menu" hidden>
+        <button type="button" class="menu-item" id="pfp-change"><svg><use href="#i-camera"/></svg><span>Change photo</span></button>
+        <button type="button" class="menu-item danger" id="pfp-remove"><svg><use href="#i-trash"/></svg><span>Remove photo</span></button>
+      </div></div>
+      <label class="field"><span>Display name</span><input id="name-input" maxlength="40" autocomplete="nickname"></label>
+      <button class="btn primary wide" id="profile-save" type="button">Save</button>
+      <div class="list">
+        <a class="list-item" href="/#privacy" target="_blank" rel="noopener"><svg><use href="#i-link"/></svg><span>Privacy policy</span></a>
+        <button type="button" class="list-item" id="sign-out"><svg><use href="#i-out"/></svg><span>Sign out</span></button>
+        <button type="button" class="list-item danger" id="delete-account"><svg><use href="#i-trash"/></svg><span>Delete account</span></button>
+      </div>
+    </div>
+  </dialog>
+
+  <!-- crop photo -->
+  <dialog id="crop-dlg" class="sheet">
+    <div class="sheet-body">
+      <div class="sheet-head"><h2>Adjust photo</h2><button class="icon-btn" data-close aria-label="Close"><svg><use href="#i-x"/></svg></button></div>
+      <div class="crop-stage" id="crop-stage"><img id="crop-img" alt="" draggable="false"><div class="crop-mask"></div></div>
+      <input id="crop-zoom" type="range" min="1" max="4" step="0.01" value="1" aria-label="Zoom">
+      <div class="row"><button class="btn ghost grow" id="crop-cancel" type="button">Cancel</button><button class="btn primary grow" id="crop-save" type="button">Save</button></div>
+    </div>
+  </dialog>
+
+  <!-- password check (sign out, delete account) -->
+  <dialog id="pw-dlg" class="sheet small">
+    <form class="sheet-body" id="pw-form" autocomplete="off">
+      <h2 id="pw-title"></h2>
+      <p class="muted" id="pw-text"></p>
+      <div class="pw"><input id="pw-input" type="password" placeholder="Password" autocomplete="current-password" aria-label="Password"><button type="button" class="eye" data-eye="pw-input" aria-label="Show password"><svg><use href="#i-eye"/></svg></button></div>
+      <p class="error" id="pw-error" role="alert"></p>
+      <div class="row">
+        <button class="btn ghost grow" id="pw-no" type="button">Cancel</button>
+        <button class="btn primary grow" id="pw-yes" type="submit">Confirm</button>
+      </div>
+    </form>
+  </dialog>
+
+  <div id="toast" class="toast" popover="manual" role="status"></div>
+  <script src="/vendor/supabase.js?v=%%V%%"></script>
+  <script type="module" src="/app.js?v=%%V%%"></script>
+
+  
+</body>
+</html>

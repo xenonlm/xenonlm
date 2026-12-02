@@ -1,0 +1,12 @@
+{
+ "default": "xenon-nano-v3",
+ "models": [
+  {
+   "id": "xenon-nano-v3",
+   "name": "Xenon-Nano",
+   "space": "https://haythamuwu-nano.hf.space",
+   "maxReply": 448,
+   "files": false
+  }
+ ]
+}

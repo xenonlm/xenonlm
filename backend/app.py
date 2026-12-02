@@ -1,0 +1,544 @@
+"""XenonLM Space: custom HTML frontend + Xenon-Nano inference (154M and 412M, CPU) + Supabase (auth, chats, messages).
+Secrets (Space settings): SUPABASE_SECRET_KEY, TAVILY_API_KEY.
+Variables: SUPABASE_URL, SUPABASE_PUBLISHABLE_KEY, MODEL_ID, GRADIO_SSR_MODE=false."""
+import os
+os.environ.setdefault("PYTORCH_CUDA_ALLOC_CONF", "expandable_segments:True")
+import spaces                      # must come before torch
+import torch
+import base64, io, json, re, threading, time
+from typing import Iterator
+import httpx
+from fastapi.responses import HTMLResponse, Response
+from gradio import Server
+import avatar
+
+SUPABASE_URL = os.environ["SUPABASE_URL"].rstrip("/")
+PUBLISHABLE = os.environ["SUPABASE_PUBLISHABLE_KEY"].strip()
+SECRET = os.environ["SUPABASE_SECRET_KEY"].strip().strip('"').strip("'")
+MODEL_ID = os.environ.get("MODEL_ID", "/model")     # the private model repo is mounted read-only at /model
+OFFLINE = os.environ.get("XENON_OFFLINE", "") == "1"      # set to 1 to close the models: every chat answers "not available"
+CTX = int(os.environ.get('XENON_CTX', '1024'))                 # window of the 154M model
+MAX_REPLY = int(os.environ.get('XENON_MAX_REPLY', '160'))      # hard cap for one reply on the 154M model
+SECOND_MAX_REPLY = int(os.environ.get('XENON_SECOND_MAX_REPLY', '448'))   # the 412M model: 512-token window, trims old turns itself
+RATE_PER_HOUR = 150        # replies per user per hour
+
+def _usable_cpus():
+    try:                                              # container CPU limit (cgroup v2), not the host's core count
+        q, p = open("/sys/fs/cgroup/cpu.max").read().split()[:2]
+        if q != "max": return max(1, int(int(q) / int(p)))
+    except Exception: pass
+    try: return len(os.sched_getaffinity(0))
+    except Exception: return os.cpu_count() or 2
+import platform
+print("LIBC:", platform.libc_ver(), "| python", platform.python_version(), flush=True)
+def _cg(p):
+    try: return open(p).read().strip()
+    except Exception: return "n/a"
+try: print("CPU model:", [l.split(":", 1)[1].strip() for l in open("/proc/cpuinfo") if l.startswith("model name")][:1], flush=True)
+except Exception: pass
+print("HARDWARE | cgroup cpu.max:", _cg("/sys/fs/cgroup/cpu.max"), "| memory.max:", _cg("/sys/fs/cgroup/memory.max"), "| affinity cpus:", len(os.sched_getaffinity(0)), "| host cores:", os.cpu_count(), flush=True)
+
+CPUS = min(_usable_cpus(), 16)
+torch.set_num_threads(CPUS)
+THREADS = int(os.environ.get("XENON_THREADS", min(CPUS, 8)))
+ENGINE = None; ENGINES = {}; tok = None              # ENGINES: extra models by id; a request that names none of them uses ENGINE
+try:                                                  # runs on the Space CPU: no ZeroGPU quota, works for every visitor
+    _ct2 = os.path.join(MODEL_ID, "ct2")
+    if os.environ.get("XENON_CT2", "1") == "1" and os.path.isdir(_ct2):          # fast engine (CTranslate2, 8-bit); any problem -> the PyTorch engine below
+        try:
+            import engine_ct2; ENGINE = engine_ct2.Engine(MODEL_ID, _ct2, threads=THREADS, compute=os.environ.get("XENON_CT2_TYPE", "int8"))
+        except Exception as e: print("CT2 engine not used, falling back to PyTorch:", repr(e)[:200], flush=True); ENGINE = None
+    if ENGINE is None:
+        import engine_nano; ENGINE = engine_nano.Engine(MODEL_ID, threads=THREADS)
+    tok = ENGINE.tok
+    threading.Thread(target=ENGINE.warm, daemon=True).start()
+    _v2dir = os.environ.get("XENON_SECOND_DIR", "v3"); _v2 = os.path.join(MODEL_ID, _v2dir); _v2id = "xenon-nano-" + _v2dir      # second model (412M): same engine class, own folder (tokenizer.json, config.json, ct2/); any problem -> it is simply not offered
+    if os.environ.get("XENON_V2", "1") == "1" and os.path.isdir(os.path.join(_v2, "ct2")) and hasattr(ENGINE, "ctx"):
+        try:
+            import engine_ct2; ENGINES[_v2id] = engine_ct2.Engine(_v2, os.path.join(_v2, "ct2"), threads=THREADS, compute=os.environ.get("XENON_CT2_TYPE", "int8"), temp=os.environ.get("XENON_V2_TEMP", "0.3"), rep=os.environ.get("XENON_V2_REP", "1.0"), calc=os.environ.get("XENON_V2_CALC", "1") != "0")
+            threading.Thread(target=ENGINES[_v2id].warm, daemon=True).start()
+        except Exception as e: print("second Nano engine not loaded:", repr(e)[:200], flush=True)
+except Exception as e:                                # site still works (login, profile, history) while the model is missing
+    print("MODEL NOT LOADED:", repr(e), flush=True); tok = ENGINE = None
+
+@spaces.GPU(duration=5)
+def _zerogpu_placeholder():                           # ZeroGPU Spaces need one decorated function; never called
+    return 0
+
+# ---------------------------------------------------------------- Supabase (REST, server side)
+def _admin_headers():
+    h = {"apikey": SECRET, "Content-Type": "application/json"}
+    if SECRET.startswith("eyJ"):                       # legacy service_role JWT also needs the bearer header
+        h["Authorization"] = f"Bearer {SECRET}"
+    return h
+
+http = httpx.Client(timeout=20, limits=httpx.Limits(max_keepalive_connections=20, keepalive_expiry=600))
+from concurrent.futures import ThreadPoolExecutor
+POOL = ThreadPoolExecutor(8)
+print("secret key format:", "ok" if SECRET.startswith(("sb_secret_", "eyJ")) else "UNEXPECTED (expected sb_secret_... or a service_role JWT)", flush=True)   # never print any part of the key
+
+_auth_cache = {}
+_JWKS = {"t": 0.0, "keys": {}}
+def _jwk(kid):
+    import jwt
+    if kid not in _JWKS["keys"] or time.time() - _JWKS["t"] > 3600:
+        r = http.get(f"{SUPABASE_URL}/auth/v1/.well-known/jwks.json", headers={"apikey": PUBLISHABLE}); r.raise_for_status()
+        _JWKS["keys"] = {k["kid"]: jwt.PyJWK(k) for k in r.json()["keys"]}; _JWKS["t"] = time.time()
+    return _JWKS["keys"][kid].key
+def user_from_token(access_token: str) -> str:
+    k = hashlib.sha256(access_token.encode()).hexdigest(); hit = _auth_cache.get(k)
+    if hit and hit[1] > time.time(): return hit[0]
+    try:                                               # the login token is signed: check the signature here (no trip to the database region)
+        import jwt
+        hdr = jwt.get_unverified_header(access_token)
+        if hdr.get("alg") in ("ES256", "RS256") and hdr.get("kid"):
+            claims = jwt.decode(access_token, _jwk(hdr["kid"]), algorithms=[hdr["alg"]], audience="authenticated", leeway=30)
+            uid = claims["sub"]; _auth_cache[k] = (uid, min(float(claims["exp"]), time.time() + 300))
+            if len(_auth_cache) > 5000: _auth_cache.clear()
+            return uid
+    except Exception as e:
+        print("local token check failed, asking Supabase:", repr(e)[:120], flush=True)
+    r = http.get(f"{SUPABASE_URL}/auth/v1/user", headers={"apikey": PUBLISHABLE, "Authorization": f"Bearer {access_token}"})
+    if r.status_code != 200:
+        raise PermissionError("not signed in")
+    uid = r.json()["id"]; _auth_cache[k] = (uid, time.time() + 300)
+    if len(_auth_cache) > 5000: _auth_cache.clear()
+    return uid
+
+def _keep_db_warm():                                   # the database is far away: keep one connection open so a message never pays for a new handshake
+    try:
+        import jwt
+        r = http.get(f"{SUPABASE_URL}/auth/v1/.well-known/jwks.json", headers={"apikey": PUBLISHABLE}); r.raise_for_status()
+        _JWKS["keys"] = {k["kid"]: jwt.PyJWK(k) for k in r.json()["keys"]}; _JWKS["t"] = time.time()
+    except Exception as e: print("jwks prefetch failed:", repr(e)[:120], flush=True)
+    while True:
+        try: http.get(f"{SUPABASE_URL}/rest/v1/profiles", params={"select": "id", "limit": "0"}, headers=_admin_headers())
+        except Exception: pass
+        time.sleep(40)
+threading.Thread(target=_keep_db_warm, daemon=True).start()
+
+def db(method: str, table: str, params=None, body=None, prefer=None):
+    h = _admin_headers()
+    if prefer:
+        h["Prefer"] = prefer
+    r = http.request(method, f"{SUPABASE_URL}/rest/v1/{table}", params=params, json=body, headers=h)
+    r.raise_for_status()
+    return r.json() if r.content else None
+
+# ---------------------------------------------------------------- generation
+import collections
+
+def _dedupe_loop(text: str) -> str:
+    """cut a repeating tail down to a single copy"""
+    for _ in range(6):
+        for L in range(30, min(400, len(text) // 2) + 1):
+            if text[-L:] == text[-2 * L:-L]: text = text[:-L]; break
+        else: break
+    return text
+
+# ---------------------------------------------------------------- API
+app = Server(title="XenonLM")
+
+
+import search as websearch
+SEARCH_OK = websearch.ENABLED
+
+def _save_reply(uid, chat_id, text, stats, search_info, context, full, regen):
+    """one call to the database: checks the chat is yours, (re)writes the reply, updates the chat"""
+    t0 = time.perf_counter()
+    try:
+        r = http.post(f"{SUPABASE_URL}/rest/v1/rpc/save_reply", headers=_admin_headers(), json={"p_uid": uid, "p_chat": chat_id, "p_content": text, "p_tokens": stats["tokens"], "p_tps": stats["tps"],
+                      "p_search": search_info, "p_context": context, "p_full": full, "p_regen": regen})
+        rid = r.json() if r.status_code == 200 else None
+        if rid is None: print("save_reply failed:", r.status_code, r.text[:160], flush=True)
+    except Exception as e:
+        rid = None; print("save_reply error:", repr(e)[:160], flush=True)
+    print(f"chat timing: save {(time.perf_counter() - t0) * 1000:.0f} ms", flush=True)
+    return rid
+
+def _eng(model_id): return ENGINES.get(str(model_id or "")[:40], ENGINE)
+def _prompt_len(msgs, eng):
+    """tokens of the prompt the engine will build (the Nano format has no system prompt and no tool block)"""
+    hist = [{"role": m["role"], "content": m["content"]} for m in msgs]
+    return range(eng.count(eng.render(hist)))                       # only its length is used
+
+def _gen_reply(X, uid, chat_id, msgs, web_on, max_reply, eng):
+    """generation: yields stream events; leaves text/stats/search_info in X for the shared tail of chat()"""
+    hist = [{"role": m["role"], "content": m["content"]} for m in msgs]
+    stop_ev = threading.Event(); STOP[(uid, chat_id)] = stop_ev; found = {}
+    def search_fn(q):
+        res, err = websearch.web_search(uid, q) if web_on else ([], "search unavailable")
+        found["results"] = res; found["query"] = q
+        return [{"title": r["title"], "url": r["url"], "content": r["snippet"], "published": None} for r in res], err
+    text = ""; info = {}; t0 = time.perf_counter()
+    with eng.lock:
+        for kind, val in eng.respond(hist, {}, web_on, "mid", search_fn, stop_ev, max_reply=max(16, min(int(max_reply), MAX_REPLY if eng is ENGINE else SECOND_MAX_REPLY)), temperature=0.3):
+            if kind == "delta": text += val; yield json.dumps({"t": "delta", "v": val})
+            elif kind == "status": yield json.dumps({"t": "status", "v": val})
+            elif kind == "end": info = val
+    n = len(eng.tok(text, add_special_tokens=False)["input_ids"]); dt = max(0.01, time.perf_counter() - t0)
+    X["text"] = text; X["stop_ev"] = stop_ev; X["shown"] = text; X["stats"] = {"tokens": n, "tps": round(n / dt, 1), "ids": range(n)}
+    X["search_info"] = {"query": found.get("query") or "", "results": found.get("results") or []} if info.get("searched") else None
+
+UUID_RE = re.compile(r"[0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{12}")
+RATE_HITS = collections.defaultdict(collections.deque)
+def _sweep(d, now, age):                                  # forget people not seen for a while, so these tables do not grow forever
+    for k in [k for k, q in list(d.items()) if not q or now - q[-1] > age]: d.pop(k, None)
+def _rate_ok(uid):
+    now = time.time()
+    if len(RATE_HITS) > 2000: _sweep(RATE_HITS, now, 3600)
+    q = RATE_HITS[uid]
+    while q and now - q[0] > 3600: q.popleft()
+    if len(q) >= RATE_PER_HOUR: return False
+    q.append(now); return True
+
+def _parse_history(raw):
+    """the browser sends the chat it already has (so the server never has to read it from the far-away database)"""
+    arr = json.loads(raw)
+    if not isinstance(arr, list) or not arr or len(arr) > 600: raise ValueError("bad history")
+    out = []; total = 0
+    for m in arr:
+        role, c = m.get("role"), m.get("content")
+        total += len(c) if isinstance(c, str) else 0
+        if total > 400000: raise ValueError("too big")
+        if role not in ("user", "assistant") or not isinstance(c, str) or len(c) > 60000: raise ValueError("bad message")
+        d = {"role": role, "content": c}; se = m.get("search")
+        if role == "assistant" and isinstance(se, dict) and isinstance(se.get("query"), str):
+            d["search"] = {"query": se["query"][:200], "results": [{k: str(r.get(k, ""))[:700] for k in ("domain", "title", "snippet", "url")} for r in (se.get("results") or [])[:10] if isinstance(r, dict)]}
+        out.append(d)
+    return out
+
+MAX_ACTIVE_CHATS = 2            # replies one person may have running at once, so one account cannot fill the shared queue
+_ACTIVE = collections.Counter(); _ACTIVE_LOCK = threading.Lock()
+@app.api(name="chat", concurrency_limit=2, time_limit=180)
+def chat(access_token: str, chat_id: str, regenerate: bool = False, temperature: float = 0.7, top_p: float = 0.9, max_reply: int = MAX_REPLY, web: bool = False, history: str = "", thinking: str = "base", now: str = "", tz: str = "", place: str = "", model_id: str = "") -> Iterator[str]:
+    """Stream Xenon's reply to the last user message of a chat. Yields JSON strings: delta / status / done / full / error."""
+    uid = None
+    try: uid = user_from_token(access_token)
+    except Exception: pass                                  # not signed in: the real function below answers with the error
+    if uid:
+        with _ACTIVE_LOCK:
+            busy = _ACTIVE[uid] >= MAX_ACTIVE_CHATS
+            if not busy: _ACTIVE[uid] += 1
+        if busy:
+            yield json.dumps({"t": "error", "v": "You already have replies running. Wait for one to finish."}); return
+    try:
+        yield from _chat_inner(access_token, chat_id, regenerate, temperature, top_p, max_reply, web, history, thinking, now, tz, place, model_id)
+    finally:
+        if uid:
+            with _ACTIVE_LOCK:
+                _ACTIVE[uid] -= 1
+                if _ACTIVE[uid] <= 0: del _ACTIVE[uid]
+
+def _chat_inner(access_token: str, chat_id: str, regenerate: bool = False, temperature: float = 0.7, top_p: float = 0.9, max_reply: int = MAX_REPLY, web: bool = False, history: str = "", thinking: str = "base", now: str = "", tz: str = "", place: str = "", model_id: str = "") -> Iterator[str]:
+    """Stream Xenon's reply to the last user message of a chat. Yields JSON strings: delta / status / done / full / error."""
+    try:
+        T0 = time.perf_counter(); uid = user_from_token(access_token); T_auth = time.perf_counter()
+        if not UUID_RE.fullmatch(str(chat_id or "")):
+            yield json.dumps({"t": "error", "v": "Chat not found."}); return
+        if OFFLINE:
+            yield json.dumps({"t": "error", "v": "Xenon isn't available right now. Please check back soon."}); return
+        if ENGINE is None:
+            yield json.dumps({"t": "error", "v": "Xenon isn't available yet. Check back soon!"}); return
+        fast = bool(history)
+        if fast:
+            try: msgs = _parse_history(history)
+            except Exception:
+                yield json.dumps({"t": "error", "v": "Couldn't read this chat. Reload the page and try again."}); return
+            if not _rate_ok(uid):
+                yield json.dumps({"t": "error", "v": "You've hit the hourly limit. Try again a bit later."}); return
+            T_db = time.perf_counter()
+            if not msgs or msgs[-1]["role"] != "user":
+                yield json.dumps({"t": "error", "v": "Nothing to reply to."}); return
+        else:
+            since = time.strftime("%Y-%m-%dT%H:%M:%SZ", time.gmtime(time.time() - 3600))
+            f_rows = POOL.submit(db, "GET", "chats", {"id": f"eq.{chat_id}", "user_id": f"eq.{uid}", "select": "id,status,model"})
+            f_recent = POOL.submit(db, "GET", "messages", {"user_id": f"eq.{uid}", "role": "eq.assistant", "created_at": f"gte.{since}", "select": "id"})
+            f_msgs = POOL.submit(db, "GET", "messages", {"chat_id": f"eq.{chat_id}", "user_id": f"eq.{uid}", "select": "id,role,content,search", "order": "id.asc"})
+            rows, recent, msgs = f_rows.result(), f_recent.result(), f_msgs.result(); T_db = time.perf_counter()
+            if not rows:
+                yield json.dumps({"t": "error", "v": "Chat not found."}); return
+            if len(recent) >= RATE_PER_HOUR:
+                yield json.dumps({"t": "error", "v": "You've hit the hourly limit. Try again a bit later."}); return
+            if regenerate and msgs and msgs[-1]["role"] == "assistant":
+                db("DELETE", "messages", {"id": f"eq.{msgs[-1]['id']}", "user_id": f"eq.{uid}"}); msgs = msgs[:-1]
+            if not msgs or msgs[-1]["role"] != "user":
+                yield json.dumps({"t": "error", "v": "Nothing to reply to."}); return
+        _cap = MAX_REPLY if _eng(model_id) is ENGINE else SECOND_MAX_REPLY
+        max_reply = max(16, min(int(max_reply), _cap)); temperature = max(0.0, min(float(temperature), 1.5)); top_p = max(0.05, min(float(top_p), 1.0))
+        web_on = bool(web) and SEARCH_OK
+        eng = _eng(model_id); ctx_win = int(getattr(eng, "ctx", CTX)) if eng is not ENGINE else CTX     # the 412M has a 512-token window
+        ids = _prompt_len(msgs, eng)
+        if len(ids) + (MAX_REPLY if eng is ENGINE else 0) > ctx_win:      # the 412M engine drops old turns to fit, so only a single over-long message locks the chat; the 154M needs room for a full reply -> lock, never cut
+            POOL.submit(db, "PATCH", "chats", {"id": f"eq.{chat_id}", "user_id": f"eq.{uid}"}, {"status": "full", "context_tokens": len(ids)})
+            yield json.dumps({"t": "full"}); return
+        X = {}
+        yield from _gen_reply(X, uid, chat_id, msgs, web_on, max_reply, eng)
+        text, stats, stop_ev, search_info, shown = X["text"], X["stats"], X["stop_ev"], X["search_info"], X["shown"]
+        STOP.pop((uid, chat_id), None)
+        if stop_ev.is_set() and not text.strip():                    # stopped before the first word: nothing to keep
+            yield json.dumps({"t": "stopped"}); return
+        shown = text; text = _dedupe_loop(text).strip() or "…"
+        extra = {}
+        if search_info is not None:                                  # the Sources line can only name domains that were really in the results
+            text, used = websearch.verify_sources(text, search_info["results"])
+            search_info["sources"] = used or []; extra["search"] = search_info
+        T_gen = time.perf_counter()
+        context = len(ids) + len(stats["ids"])
+        full = context + 1 + MAX_REPLY > CTX
+        if fast:                                                     # show the reply as finished right away; the save (one far-away round trip) follows
+            done = {"t": "done", "tokens": stats["tokens"], "tps": stats["tps"], "context": context, "full": full, **extra, **({"final": text} if text != shown.strip() else {})}
+            fut = POOL.submit(_save_reply, uid, chat_id, text, stats, search_info, context, full, bool(regenerate))
+            print(f"chat timing: auth {(T_auth - T0) * 1000:.0f} ms | generate {(T_gen - T_db) * 1000:.0f} ms (first token incl.)", flush=True)
+            yield json.dumps(done)
+            rid = fut.result()
+            yield json.dumps({"t": "saved", "id": rid})
+        else:
+            saved = db("POST", "messages", body={"chat_id": chat_id, "user_id": uid, "role": "assistant", "content": text,
+                                                  "tokens": stats["tokens"], "tok_per_sec": stats["tps"], **({"search": search_info} if search_info is not None else {})}, prefer="return=representation")
+            POOL.submit(db, "PATCH", "chats", {"id": f"eq.{chat_id}", "user_id": f"eq.{uid}"}, {"context_tokens": context, "status": "full" if full else "active",
+                                                                        "updated_at": time.strftime("%Y-%m-%dT%H:%M:%SZ", time.gmtime())})
+            yield json.dumps({"t": "done", "id": saved[0]["id"], "tokens": stats["tokens"], "tps": stats["tps"], "context": context, "full": full, **extra, **({"final": text} if text != shown.strip() else {})})
+    except PermissionError:
+        yield json.dumps({"t": "error", "v": "Please sign in again."})
+    except Exception as e:                              # never leak internals to the browser
+        print("chat error:", repr(e), flush=True)
+        yield json.dumps({"t": "error", "v": "Something went wrong. Try again."})
+
+ALLOWED_ORIGINS = {"https://xenonlm.com", "https://www.xenonlm.com", "https://haythamuwu-nano.hf.space"}
+CHAT_WAITING = {"n": 0}
+from fastapi import Request
+from fastapi.responses import StreamingResponse
+@app.post("/api/chat")
+async def api_chat(request: Request):
+    """Same as the Gradio 'chat' call, but one streamed request (server-sent events): saves a network round trip per message. A plain text body keeps it a 'simple' request (no preflight)."""
+    origin = request.headers.get("origin", ""); cors = {"Access-Control-Allow-Origin": origin, "Vary": "Origin"} if origin in ALLOWED_ORIGINS else {}
+    if int(request.headers.get("content-length") or 0) > 3_000_000:
+        return Response("too large", status_code=413, headers=cors)
+    try:
+        raw_body = await request.body()
+        if len(raw_body) > 3_000_000: return Response("too large", status_code=413, headers=cors)
+        b = json.loads(raw_body or b"{}")
+        args = dict(access_token=str(b["access_token"]), chat_id=str(b["chat_id"]), regenerate=bool(b.get("regenerate", False)), temperature=float(b.get("temperature", 0.7)), top_p=float(b.get("top_p", 0.9)),
+                    max_reply=int(b.get("max_reply", MAX_REPLY)), web=bool(b.get("web", False)), history=str(b.get("history", "")), thinking=str(b.get("thinking", "base"))[:8], now=str(b.get("now", ""))[:60], tz=str(b.get("tz", ""))[:50], place=str(b.get("place", ""))[:90], model_id=str(b.get("model", ""))[:40])
+    except Exception:
+        return Response("bad request", status_code=400, headers=cors)
+    if CHAT_WAITING["n"] >= 8:
+        return Response("data: " + json.dumps({"t": "error", "v": "Xenon is busy right now. Try again in a moment."}) + "\n\n", media_type="text/event-stream", headers=cors)
+    def gen():
+        CHAT_WAITING["n"] += 1
+        try:
+            for item in chat(**args): yield f"data: {item}\n\n"
+        finally: CHAT_WAITING["n"] -= 1
+    return StreamingResponse(gen(), media_type="text/event-stream", headers={"Cache-Control": "no-cache", "X-Accel-Buffering": "no", **cors})
+
+@app.api(name="check_link", concurrency_limit=8, time_limit=20)
+def check_link(access_token: str, url: str) -> str:
+    """'OK' if the link is safe to open, otherwise 'BLOCK'."""
+    try:
+        user_from_token(access_token)
+        return "OK" if websearch.url_safe(str(url)[:2000]) else "BLOCK"
+    except Exception:
+        return "BLOCK"
+
+@app.api(name="count_tokens", concurrency_limit=8, time_limit=30)
+def count_tokens(access_token: str, chat_id: str, text: str, used: int = -1) -> str:
+    """Count the tokens of an attached text file and how many tokens it may use in this chat. Returns JSON {tokens, allowed} or {error}."""
+    try:
+        uid = user_from_token(access_token)
+        if len(text) > 400_000: return json.dumps({"error": "That file is too big."})
+        used = int(used)
+        if used < 0:                                           # the page didn't say: read it from the database
+            used = 0
+            if chat_id:
+                rows = db("GET", "chats", {"id": f"eq.{chat_id}", "user_id": f"eq.{uid}", "select": "context_tokens"})
+                used = int((rows[0].get("context_tokens") if rows else 0) or 0)
+        n = len(tok(text, add_special_tokens=False)["input_ids"])
+        allowed = max(0, CTX - MAX_REPLY - used - 200)       # 200 = system prompt, chat template and the user's own question
+        return json.dumps({"tokens": n, "allowed": allowed})
+    except PermissionError:
+        return json.dumps({"error": "Please sign in again."})
+    except Exception as e:
+        print("count_tokens error:", repr(e), flush=True)
+        return json.dumps({"error": "Couldn't read that file."})
+
+STOP = {}
+@app.api(name="stop", concurrency_limit=8, time_limit=15)
+def stop(access_token: str, chat_id: str) -> str:
+    """Ask Xenon to stop writing the current reply. The words written so far are kept."""
+    try:
+        ev = STOP.get((user_from_token(access_token), chat_id))
+        if ev: ev.set()
+        return "ok"
+    except Exception:
+        return "err"
+
+@app.api(name="crop_avatar", concurrency_limit=2, time_limit=120)
+def crop_avatar(access_token: str, b64: str, x: float, y: float, size: float) -> str:
+    """Crop every frame of a GIF to the chosen square and shrink it to 256x256 (only what the profile picture shows is kept). Returns base64 GIF or 'ERR ...'."""
+    try:
+        user_from_token(access_token)
+        if len(b64) > 28_000_000: return "ERR That GIF is too big (max 15 MB)."
+        raw = base64.b64decode(b64)
+        if len(raw) > 20 * 1024 * 1024:
+            return "ERR That GIF is too big (max 15 MB)."
+        return avatar.crop_gif(raw, x, y, size)          # size limits live in avatar.py
+    except PermissionError:
+        return "ERR Please sign in again."
+    except Exception as e:
+        print("avatar error:", repr(e), flush=True)
+        return "ERR Couldn't read this image."
+
+# ---------------------------------------------------------------- speech to text (faster-whisper on the CPU). Audio is decoded in memory and never stored.
+STT = {"model": None, "err": None}; STT_LOCK = threading.Lock(); STT_HITS = collections.defaultdict(collections.deque)
+def _stt_load():
+    try:
+        from faster_whisper import WhisperModel
+        t0 = time.perf_counter()
+        STT["model"] = WhisperModel(os.environ.get("XENON_STT", "small.en"), device="cpu", compute_type="int8", cpu_threads=int(os.environ.get("XENON_STT_THREADS", "6")))
+        import numpy as np
+        list(STT["model"].transcribe(np.zeros(16000, dtype=np.float32), language="en", beam_size=1, vad_filter=False)[0])        # warm-up run
+        print(f"speech-to-text ready in {time.perf_counter() - t0:.0f}s", flush=True)
+    except Exception as e:
+        STT["err"] = repr(e)[:200]; print("speech-to-text unavailable:", STT["err"], flush=True)
+threading.Thread(target=_stt_load, daemon=True).start()
+STT_MAX_SECONDS = 360
+_NOTES = re.compile(r"[\u2669-\u266f\U0001F3B5\U0001F3B6\U0001F3BC\u266a\u266b]+")
+def _clean_stt(t: str) -> str:
+    """the speech model writes music notes / [MUSIC] / (applause) for sounds that are not words: those are not a transcript"""
+    t = _NOTES.sub(" ", t); t = re.sub(r"\[[^\]]{0,40}\]|\((?:[^)]{0,40})\)", " ", t)
+    t = re.sub(r"\s+", " ", t).strip()
+    return t if re.search(r"[A-Za-z]{2,}", t) else ""
+
+@app.api(name="transcribe", concurrency_limit=2, time_limit=240)
+def transcribe(access_token: str, b64: str, mode: str = "dictation") -> str:
+    """16 kHz mono 16-bit WAV (base64) -> JSON {"text": ...} or {"error": ...}. Nothing is saved."""
+    import numpy as np, wave
+    try: uid = user_from_token(access_token)
+    except PermissionError: return json.dumps({"error": "Please sign in again."})
+    if STT["model"] is None:
+        return json.dumps({"error": "Speech to text is still starting. Try again in a minute." if STT["err"] is None else "Speech to text isn't available right now."})
+    now = time.time()
+    if len(STT_HITS) > 2000: _sweep(STT_HITS, now, 3600)
+    q = STT_HITS[uid]
+    while q and now - q[0] > 3600: q.popleft()
+    if len(q) >= 40: return json.dumps({"error": "You've used a lot of voice today. Try again a bit later."})
+    q.append(now)
+    try:
+        if len(b64) > 22_000_000: return json.dumps({"error": "That audio is too long (max 6 minutes)."})
+        raw = base64.b64decode(b64)
+        w = wave.open(io.BytesIO(raw))
+        if w.getframerate() != 16000 or w.getnchannels() != 1 or w.getsampwidth() != 2: return json.dumps({"error": "Couldn't read that audio."})
+        n = w.getnframes()
+        if n > 16000 * STT_MAX_SECONDS: return json.dumps({"error": "That audio is too long (max 6 minutes)."})
+        audio = np.frombuffer(w.readframes(n), dtype=np.int16).astype(np.float32) / 32768.0
+        with STT_LOCK:
+            t0 = time.perf_counter()
+            # dictation: skip silence (voice activity filter). audio FILES (songs, interviews, music with a singer): no filter, so sung words are not thrown away as "not speech"
+            segs, _ = STT["model"].transcribe(audio, language="en", beam_size=1, vad_filter=(mode != "file"), condition_on_previous_text=False, temperature=0.0)
+            segs = [sg for sg in segs if not (mode == "file" and sg.no_speech_prob > 0.6 and sg.avg_logprob < -0.7)]        # no-filter mode: still drop what the model itself says is probably not speech
+            text = _clean_stt(" ".join(sg.text.strip() for sg in segs))
+            if mode == "file" and n / 16000 > 4 and len(text.split()) < 2: text = ""                                       # a long audio that yields one stray word is music or noise
+        print(f"stt: {n / 16000:.1f}s of audio in {time.perf_counter() - t0:.1f}s", flush=True)
+        return json.dumps({"text": text})
+    except Exception as e:
+        print("stt error:", repr(e)[:200], flush=True)
+        return json.dumps({"error": "Couldn't read that audio."})
+
+# ---------------------------------------------------------------- delete account (needs the password; removes the login, profile, chats, messages and every picture file)
+DEL_HITS = collections.defaultdict(collections.deque)
+@app.api(name="delete_account", concurrency_limit=2, time_limit=60)
+def delete_account(access_token: str, password: str) -> str:
+    """-> 'OK' or 'ERR message'."""
+    try: uid = user_from_token(access_token)
+    except PermissionError: return "ERR Please sign in again."
+    if not isinstance(password, str) or len(password) > 200: return "ERR Wrong password."
+    now = time.time()
+    if len(DEL_HITS) > 2000: _sweep(DEL_HITS, now, 600)
+    q = DEL_HITS[uid]
+    while q and now - q[0] > 600: q.popleft()
+    if len(q) >= 5: return "ERR Too many tries. Wait a few minutes."
+    q.append(now)
+    try:
+        me = http.get(f"{SUPABASE_URL}/auth/v1/user", headers={"apikey": PUBLISHABLE, "Authorization": f"Bearer {access_token}"})
+        email = me.json().get("email") if me.status_code == 200 else None
+        if not email or not password: return "ERR Wrong password."
+        v = http.post(f"{SUPABASE_URL}/auth/v1/token", params={"grant_type": "password"}, headers={"apikey": PUBLISHABLE}, json={"email": email, "password": password})
+        if v.status_code != 200: return "ERR Wrong password."
+        names = []
+        lst = http.post(f"{SUPABASE_URL}/storage/v1/object/list/avatars", headers=_admin_headers(), json={"prefix": f"{uid}/", "limit": 1000})
+        if lst.status_code == 200: names = [f"{uid}/{o['name']}" for o in lst.json() if o.get("name")]
+        if names: http.request("DELETE", f"{SUPABASE_URL}/storage/v1/object/avatars", headers=_admin_headers(), json={"prefixes": names})
+        d = http.delete(f"{SUPABASE_URL}/auth/v1/admin/users/{uid}", headers=_admin_headers())      # chats, messages and the profile go with the user (cascade)
+        if d.status_code >= 300: print("delete user failed:", d.status_code, d.text[:200], flush=True); return "ERR Couldn't delete the account. Try again."
+        for k in [k for k, h in _auth_cache.items() if h[0] == uid]: _auth_cache.pop(k, None)
+        return "OK"
+    except Exception as e:
+        print("delete account error:", repr(e)[:200], flush=True); return "ERR Couldn't delete the account. Try again."
+
+@app.api(name="models")
+def models() -> str:
+    """List the available models."""
+    return json.dumps([{"id": "xenon-lite", "name": "Xenon Lite", "context": CTX, "max_reply": MAX_REPLY, "search": SEARCH_OK}])
+
+# ---------------------------------------------------------------- frontend files
+import hashlib
+_WEB = os.path.join(os.path.dirname(__file__), "web")
+_files = sorted(os.path.join(dp, f) for dp, _, fs in os.walk(_WEB) for f in fs)
+VERSION = hashlib.sha1(b"".join(open(p, "rb").read() for p in _files)).hexdigest()[:10]
+def _page(name, ctype):
+    data = open(os.path.join(_WEB, name), encoding="utf-8").read()
+    data = data.replace("%%SUPABASE_URL%%", SUPABASE_URL).replace("%%SUPABASE_KEY%%", PUBLISHABLE).replace("%%V%%", VERSION)
+    return Response(data, media_type=ctype, headers={"Cache-Control": "no-cache"})
+
+@app.get("/", response_class=HTMLResponse)
+async def index():
+    return _page("index.html", "text/html")
+
+@app.get("/app", response_class=HTMLResponse)
+async def app_page():
+    return _page("app.html", "text/html")
+
+@app.get("/site.css")
+async def site_css():
+    return _page("site.css", "text/css")
+
+@app.get("/landing.js")
+async def landing_js():
+    return _page("landing.js", "application/javascript")
+
+@app.get("/app.js")
+async def js():
+    return _page("app.js", "application/javascript")
+
+@app.get("/style.css")
+async def css():
+    return _page("style.css", "text/css")
+
+_ASSETS = {"/xenon-32.png": "image/png", "/xenon-48.png": "image/png", "/xenon-180.png": "image/png", "/xenon-192.png": "image/png", "/xenon-512.png": "image/png", "/og.jpg": "image/jpeg"}
+def _asset(path):
+    async def handler():
+        try: data = open(os.path.join(_WEB, path.lstrip("/")), "rb").read()
+        except OSError: return Response(status_code=404)
+        return Response(data, media_type=_ASSETS[path], headers={"Cache-Control": "public, max-age=86400"})
+    return handler
+for _p in _ASSETS:
+    app.get(_p)(_asset(_p))
+
+@app.get("/sw.js")
+async def service_worker():
+    r = _page("sw.js", "application/javascript"); r.headers["Service-Worker-Allowed"] = "/"; r.headers["Cache-Control"] = "no-cache"; return r
+
+@app.get("/manifest.webmanifest")
+async def manifest():
+    return _page("manifest.webmanifest", "application/manifest+json")
+
+@app.get("/vendor/{name}")
+async def vendor(name: str):
+    if name not in ("supabase.js", "gradio-client.js", "pdf.min.js", "pdf.worker.min.js"):
+        return Response("Not found", status_code=404)
+    return Response(open(os.path.join(_WEB, "vendor", name), "rb").read(), media_type="application/javascript", headers={"Cache-Control": "public, max-age=31536000, immutable"})
+
+demo = app
+if __name__ == "__main__":
+    demo.launch(ssr_mode=False)

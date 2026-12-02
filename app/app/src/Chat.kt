@@ -1,0 +1,525 @@
+package com.xenonlm.app
+
+import android.Manifest
+import android.animation.ValueAnimator
+import android.content.ClipData
+import android.content.ClipboardManager
+import android.content.Context
+import android.graphics.Bitmap
+import android.graphics.BitmapFactory
+import android.graphics.Canvas
+import android.graphics.Color
+import android.graphics.LinearGradient
+import android.graphics.Paint
+import android.graphics.Shader
+import android.graphics.drawable.Drawable
+import android.net.Uri
+import android.view.Choreographer
+import android.view.Gravity
+import android.view.View
+import android.widget.FrameLayout
+import android.widget.LinearLayout
+import android.widget.TextView
+import org.json.JSONArray
+import org.json.JSONObject
+import java.io.ByteArrayOutputStream
+import java.io.File
+
+/** what the screens need from the phone itself */
+interface Platform {
+    fun pickFile(accept: Array<String>, cb: (File?) -> Unit)
+    fun pickImage(cb: (Uri?) -> Unit)
+    fun openUrl(url: String)
+    fun generating(on: Boolean)
+    fun notifyReply(chatId: String, title: String, text: String, inChat: Boolean)
+    fun signedOut()
+    fun version(): String
+    fun updateState(): JSONObject?
+    fun checkUpdate()
+    fun installUpdate()
+    fun notifOn(): Boolean
+    fun setNotif(on: Boolean)
+    fun foreground(): Boolean
+}
+
+class DockBg : Drawable() {
+    private val p = Paint()
+    override fun draw(c: Canvas) { val b = bounds; p.shader = LinearGradient(0f, b.top.toFloat(), 0f, b.bottom.toFloat(), intArrayOf(0x00000000, 0xEB000000.toInt(), 0xEB000000.toInt()), floatArrayOf(0f, 0.4f, 1f), Shader.TileMode.CLAMP); c.drawRect(b, p) }
+    override fun setAlpha(a: Int) {}
+    override fun setColorFilter(f: android.graphics.ColorFilter?) {}
+    @Suppress("OVERRIDE_DEPRECATION") override fun getOpacity() = android.graphics.PixelFormat.TRANSLUCENT
+}
+class TopBg : Drawable() {
+    private val p = Paint()
+    override fun draw(c: Canvas) { val b = bounds; p.shader = LinearGradient(0f, b.top.toFloat(), 0f, b.bottom.toFloat(), intArrayOf(0xF5000000.toInt(), 0xE6000000.toInt(), 0x00000000), floatArrayOf(0f, 0.55f, 1f), Shader.TileMode.CLAMP); c.drawRect(b, p) }
+    override fun setAlpha(a: Int) {}
+    override fun setColorFilter(f: android.graphics.ColorFilter?) {}
+    @Suppress("OVERRIDE_DEPRECATION") override fun getOpacity() = android.graphics.PixelFormat.TRANSLUCENT
+}
+
+/** the whole signed-in app: chat + sidebar. Everything the website's chat does, natively. */
+class MainView(private val ctx: Context, private val pf: Platform) : Shell(ctx), RowActions, SideActions {
+    private val mainLayer = FrameLayout(ctx); private val list = MsgListView(ctx); private val adapter = MsgAdapter(ctx, this)
+    private val topbar = LinearLayout(ctx); private val topTitle = text(ctx, "", 15f, Pal.MUTED).apply { lhAbs(15f, 40f) }; private val topSpacer = View(ctx); private val bottomSpacer = View(ctx)
+    private val dock = LinearLayout(ctx); private val composer = Composer(ctx); private val fullBanner = LinearLayout(ctx)
+    private val netBanner = LinearLayout(ctx); private val netText = text(ctx, "", 13.5f, Pal.MUTED); private val syncBar = View(ctx)
+    private val sidebar = Sidebar(ctx, this); private var scrimView = View(ctx)
+    private var avatarBmp: Bitmap? = null; private var netRetry: Runnable? = null; private var lastSync = 0L; private var syncN = 0
+    private var rec: Recorder? = null; private var recId = 0; private var recTick: Runnable? = null
+    private var renderPending = false; private var caretAnim: ValueAnimator? = null; private val supportShown = HashSet<String>(); private var draftT: Runnable? = null
+    private class Run(val m: Msg) { var finished = false }
+    private val insetsCb: () -> Unit = { applyInsets() }
+    override fun onDetachedFromWindow() { Insets.listeners.remove(insetsCb); caretAnim?.cancel(); super.onDetachedFromWindow() }
+
+    init {
+        setBackgroundColor(Color.BLACK)
+        // list
+        list.addHeaderView(topSpacer, null, false); list.addFooterView(bottomSpacer, null, false); list.adapter = adapter; mainLayer.addView(list, FrameLayout.LayoutParams(MATCH, MATCH))
+        // top bar
+        topbar.orientation = LinearLayout.HORIZONTAL; topbar.background = TopBg(); topbar.gravity = Gravity.TOP
+        val menu = roundIcon(ctx, "menu", 40, 20, Pal.MUTED, Color.TRANSPARENT); menu.setOnClickListener { hideKeyboard(); open() }
+        val nc = roundIcon(ctx, "compose", 40, 20, Pal.MUTED, Color.TRANSPARENT); nc.setOnClickListener { newChat() }
+        topTitle.gravity = Gravity.CENTER; topTitle.maxLines = 1; topTitle.ellipsize = android.text.TextUtils.TruncateAt.END; topTitle.setPadding(ctx.px(6f), 0, ctx.px(6f), 0)
+        topbar.addView(menu, LinearLayout.LayoutParams(ctx.px(40f), ctx.px(40f))); topbar.addView(topTitle, LinearLayout.LayoutParams(0, ctx.px(40f), 1f).apply { leftMargin = ctx.px(4f) }); topbar.addView(nc, LinearLayout.LayoutParams(ctx.px(40f), ctx.px(40f)).apply { leftMargin = ctx.px(4f) })
+        mainLayer.addView(topbar, FrameLayout.LayoutParams(MATCH, ctx.dp(76), Gravity.TOP))
+        // banners
+        netBanner.orientation = LinearLayout.HORIZONTAL; netBanner.gravity = Gravity.CENTER_VERTICAL; netBanner.background = box(Pal.S1, 999f, ctx, Pal.LINE_HI); netBanner.setPadding(ctx.px(17f), ctx.px(9f), ctx.px(9f), ctx.px(9f)); netBanner.visibility = GONE
+        netBanner.addView(netText); val retry = button(ctx, "Retry", "retry"); retry.setOnClickListener { refreshAll() }; netBanner.addView(retry, LinearLayout.LayoutParams(WRAP, WRAP).apply { leftMargin = ctx.px(10f) })
+        mainLayer.addView(netBanner, FrameLayout.LayoutParams(WRAP, WRAP, Gravity.TOP or Gravity.CENTER_HORIZONTAL))
+        syncBar.background = box(Pal.MUTED, 0f, ctx); syncBar.visibility = GONE; mainLayer.addView(syncBar, FrameLayout.LayoutParams(ctx.dp(120), ctx.dp(2), Gravity.TOP))
+        // dock: full banner or composer
+        dock.orientation = LinearLayout.VERTICAL; dock.background = DockBg()
+        fullBanner.orientation = LinearLayout.HORIZONTAL; fullBanner.gravity = Gravity.CENTER_VERTICAL; fullBanner.background = box(Pal.S1, 999f, ctx); fullBanner.setPadding(ctx.px(18f), ctx.px(8f), ctx.px(8f), ctx.px(8f)); fullBanner.visibility = GONE
+        fullBanner.addView(text(ctx, "This chat is full.", 14f, Pal.MUTED), LinearLayout.LayoutParams(0, WRAP, 1f)); val fn = button(ctx, "New chat", "primary", small = true); fn.setOnClickListener { newChat() }; fullBanner.addView(fn, LinearLayout.LayoutParams(WRAP, WRAP).apply { leftMargin = ctx.px(12f) })
+        dock.addView(fullBanner, LinearLayout.LayoutParams(MATCH, WRAP).apply { bottomMargin = ctx.px(10f) }); composer.isClickable = true; dock.addView(composer, LinearLayout.LayoutParams(MATCH, WRAP))
+        mainLayer.addView(dock, FrameLayout.LayoutParams(MATCH, WRAP, Gravity.BOTTOM))
+        // shell parts
+        scrimView.setBackgroundColor(0x8C000000.toInt()); scrimView.visibility = GONE; scrimView.setOnClickListener { close() }
+        val shadowV = View(ctx).apply { background = android.graphics.drawable.GradientDrawable(android.graphics.drawable.GradientDrawable.Orientation.LEFT_RIGHT, intArrayOf(0x80000000.toInt(), 0)); visibility = INVISIBLE }
+        addView(mainLayer, LayoutParams(MATCH, MATCH)); addView(scrimView, LayoutParams(MATCH, MATCH)); addView(shadowV, LayoutParams(ctx.px(36f), MATCH, Gravity.START)); addView(sidebar, LayoutParams(ctx.px(280f), MATCH, Gravity.START)); this.shadow = shadowV
+        main_(); wire(); applyInsets(); Insets.listeners.add(insetsCb)
+        dock.viewTreeObserver.addOnGlobalLayoutListener { val h = dock.height + ctx.px(8f); if ((bottomSpacer.layoutParams?.height ?: 0) != h) { list.footerH = h; bottomSpacer.layoutParams = android.widget.AbsListView.LayoutParams(MATCH, h) } }
+        Host.dockTop = { dock.height }
+    }
+    private fun main_() { this.main = mainLayer; this.scrim = scrimView; this.side = sidebar; onOpenChange = { o -> if (o) { sidebar.render(); sidebar.post { sidebar.playOpen() } } } }
+    private fun hideKeyboard() { (ctx.getSystemService(Context.INPUT_METHOD_SERVICE) as android.view.inputmethod.InputMethodManager).hideSoftInputFromWindow(windowToken, 0); composer.input.clearFocus() }
+
+    private fun applyInsets() {
+        topbar.setPadding(ctx.px(8f) + Insets.left, ctx.px(6f) + Insets.top, ctx.px(8f) + Insets.right, 0); (topbar.layoutParams as FrameLayout.LayoutParams).height = ctx.px(76f) + Insets.top; topbar.requestLayout()
+        topSpacer.layoutParams = android.widget.AbsListView.LayoutParams(MATCH, ctx.px(60f) + Insets.top)
+        dock.setPadding(ctx.px(12f) + Insets.left, ctx.px(30f), ctx.px(12f) + Insets.right, ctx.px(12f) + Insets.bottomOrIme)
+        (netBanner.layoutParams as FrameLayout.LayoutParams).topMargin = Insets.top + ctx.dp(52); (syncBar.layoutParams as FrameLayout.LayoutParams).topMargin = Insets.top
+        sidebar.pad()
+    }
+
+    private fun wire() {
+        composer.onSend = { send() }; composer.onStop = { stopGen() }; composer.onTextChanged = { syncSend(); if (App.editing == null) { draftT?.let { removeCallbacks(it) }; val id = App.chatId; val t = composer.text(); draftT = Runnable { Cache.saveDraft(id, t) }; postDelayed(draftT, 300) } }
+        composer.onEditCancel = { stopEdit() }; composer.onChipRemove = { clearFile(); syncSend() }
+        composer.plus.setOnClickListener { plusMenu() }; composer.modelBtn.setOnClickListener { modelMenu() }
+        composer.onMic = { startRec() }; composer.recDone.setOnClickListener { finishRec(true) }; composer.recCancel.setOnClickListener { finishRec(false) }
+        composer.wave.source = { rec?.levels ?: FloatArray(Recorder.BARS) }
+        list.onTouchScroll = { App.touch() }
+        list.setOnTouchListener { _, e -> if (e.actionMasked == android.view.MotionEvent.ACTION_DOWN) { hideKeyboard(); App.touch() }; false }
+        composer.input.setOnFocusChangeListener { _, f -> if (f) postDelayed({ if (list.pinned) list.smoothScrollBy(Math.max(0, (list.getChildAt(list.childCount - 1)?.bottom ?: 0) - list.height), 260) }, 280) }
+    }
+
+    // ================================================================ start / sync
+    fun start() {
+        val cp = Cache.profile(); if (cp != null) { App.name = cp.first; App.avatarPath = cp.second; paintProfile() }
+        Cache.chats()?.let { App.chats = ArrayList(it); App.chatsLoaded = true }
+        sidebar.render(); renderModels(); fetchModels(); fetchWebAvail(); Ctx.load()
+        val idle = System.currentTimeMillis() - Prefs.long("active") > 10 * 60 * 1000; val spot = Prefs.str("spotChat")
+        if (!idle && spot != null && App.chats.any { it.id == spot }) openChat(spot) else newChat()
+        App.touch(); loadProfile(); loadChats { ok -> netBanner(if (ok) null else offlineMsg()); if (ok && App.chatId != null && App.chats.none { it.id == App.chatId }) newChat() }
+    }
+    private fun offlineMsg() = "Can't reach the server right now. Your chats are safe."
+    private fun netBanner(msg: String?) {
+        netRetry?.let { removeCallbacks(it) }
+        if (msg == null) { if (netBanner.visibility == VISIBLE) netBanner.animate().alpha(0f).setDuration(200).withEndAction { netBanner.visibility = GONE }.start(); return }
+        netText.text = msg; netBanner.animate().cancel(); if (netBanner.visibility == VISIBLE) netBanner.alpha = 1f
+        if (netBanner.visibility != VISIBLE) { netBanner.visibility = VISIBLE; netBanner.alpha = 0f; netBanner.translationY = ctx.fdp(12f); netBanner.animate().alpha(1f).translationY(0f).setDuration(350).setInterpolator(Motion.EASE).start() }
+        netRetry = Runnable { refreshAll() }; postDelayed(netRetry, 8000)
+    }
+    private fun syncBusy(d: Int) {
+        syncN = Math.max(0, syncN + d)
+        if (syncN > 0 && syncBar.visibility != VISIBLE) { syncBar.visibility = VISIBLE; syncBar.alpha = 0f; syncBar.animate().alpha(1f).setStartDelay(450).setDuration(200).start(); sweep() }
+        else if (syncN == 0) { syncBar.animate().cancel(); syncBar.visibility = GONE; syncAnim?.cancel() }
+    }
+    private var syncAnim: ValueAnimator? = null
+    private fun sweep() { syncAnim?.cancel(); syncAnim = ValueAnimator.ofFloat(-0.4f, 1f).apply { duration = 1100; repeatCount = ValueAnimator.INFINITE; interpolator = Motion.EASE; addUpdateListener { syncBar.translationX = (it.animatedValue as Float) * width }; start() } }
+    private fun loadProfile() {
+        Bg.run({ Api.profile() }) { r -> r.onSuccess { (n, a) -> App.name = n; App.avatarPath = a; paintProfile(); Cache.saveProfile(n, a) } }
+    }
+    private fun paintProfile() { sidebar.setProfile(App.name, avatarBmp); Avatars.load(App.avatarPath) { b -> avatarBmp = b; sidebar.setProfile(App.name, b) } }
+    fun loadChats(done: ((Boolean) -> Unit)? = null) {
+        syncBusy(1)
+        Bg.run({ Api.chats() }) { r -> syncBusy(-1)
+            r.onSuccess { l -> App.chats = ArrayList(l); App.chatsLoaded = true; Cache.saveChats(App.chats); lastSync = System.currentTimeMillis(); sidebar.render(); updateTitle(); done?.invoke(true) }
+             .onFailure { done?.invoke(false) } }
+    }
+    fun refreshAll() {
+        loadChats { ok -> if (ok && App.chatId != null && !App.busy && !App.generating) syncMessages(App.chatId!!, null, hadCache = true) { ok2 -> netBanner(if (ok2) null else offlineMsg()) } else netBanner(if (ok) null else offlineMsg()) }
+    }
+    fun onResume() { if (System.currentTimeMillis() - lastSync > 20000 && Session.signedIn) refreshAll(); backFromAway() }
+    fun onPause() { Prefs.set("spotChat", App.chatId); App.touch() }
+    private fun backFromAway() {
+        val idle = System.currentTimeMillis() - Prefs.long("active") > 10 * 60 * 1000
+        if (idle && !App.busy && !App.generating && App.editing == null && !composer.recording && (App.chatId != null || App.messages.isNotEmpty())) newChat()
+        App.touch()
+    }
+
+    // ================================================================ chats
+    private fun updateTitle() { topTitle.text = App.chat(App.chatId)?.title ?: "" }
+    private fun refreshList() { adapter.items = ArrayList(App.messages); adapter.notifyDataSetChanged() }
+    private fun setFull(full: Boolean) {
+        val was = App.full; App.full = full; fullBanner.visibility = if (full) VISIBLE else GONE; composer.visibility = if (full) GONE else VISIBLE
+        if (full && !was) { fullBanner.alpha = 0f; fullBanner.translationY = ctx.fdp(12f); fullBanner.animate().alpha(1f).translationY(0f).setDuration(350).setInterpolator(Motion.EASE).start() }
+        App.chat(App.chatId)?.status = if (full) "full" else "active"
+    }
+    private fun dropFailed() { val m = Live.msg; if (m != null && Live.error != null) { App.messages.remove(m); Live.clear() } }
+    private fun removeSupport() { App.messages.removeAll { it.role == "support" } }
+    override fun newChat() {
+        if (composer.recording) finishRec(false)
+        dropFailed(); removeSupport(); if (App.editing != null) stopEdit()
+        App.chatId = null; App.messages = ArrayList(); clearFile(); refreshList(); setFull(false); sidebar.render(); close(); updateTitle(); restoreDraft(); list.toBottom(); swap()
+    }
+    override fun open(id: String) { close(); openChat(id) }
+    private fun swap() { list.alpha = 0f; list.animate().alpha(1f).setDuration(260).setInterpolator(Motion.EASE).start() }
+    private fun openChat(id: String) {
+        if (App.busy) { close(); Toaster.show("Xenon is still replying"); return }
+        if (composer.recording) finishRec(false)
+        dropFailed(); removeSupport(); if (App.editing != null) stopEdit()
+        App.chatId = id; clearFile(); close(); sidebar.render(); updateTitle(); restoreDraft(); setFull(App.chat(id)?.status == "full")
+        App.messages = arrayListOf(Msg(null, "skel", "")); refreshList(); list.toBottom(); swap()
+        Bg.run({ Cache.messages(id) }) { r ->
+            if (App.chatId != id) return@run
+            val cached = r.getOrNull()
+            if (cached != null) { App.messages = ArrayList(cached); refreshList(); list.toBottom(); trRefresh() }
+            syncMessages(id, cached) { ok -> if (App.chatId == id) netBanner(if (ok) null else offlineMsg()) }
+        }
+    }
+    private fun trRefresh() { Tr.refresh(App.messages) { refreshList() } }
+    private fun syncMessages(id: String, cached: List<Msg>?, hadCache: Boolean = cached != null, done: (Boolean) -> Unit) {
+        syncBusy(1)
+        Bg.run({ Api.messages(id) }) { r -> syncBusy(-1)
+            r.onSuccess { data ->
+                if (App.chatId != id || App.busy || App.generating) return@onSuccess done(true)
+                val sig = { a: List<Msg> -> a.joinToString("\u0001") { "${it.id}|${it.content}" } }
+                val have = cached ?: App.messages.filter { it.id != null }
+                if (!hadCache || sig(data) != sig(have)) { val secs = have.associate { it.id to it.thinkSecs }; data.forEach { it.thinkSecs = secs[it.id] }; val keepPin = list.pinned; App.messages = ArrayList(data); refreshList(); trRefresh(); if (!hadCache) list.toBottom() else if (keepPin) list.toBottom() }
+                Cache.saveMessages(id, App.messages); lastSync = System.currentTimeMillis(); done(true)
+            }.onFailure { done(false); if (!hadCache && App.chatId == id) { App.messages = ArrayList(); refreshList() } } }
+    }
+    override fun renamed(c: Chat, t: String) {
+        Bg.run({ Api.renameChat(c.id, t) }) { r -> if (r.isFailure) Toaster.show("Rename failed") else { c.title = t; Cache.saveChats(App.chats); updateTitle() }; sidebar.render() }
+    }
+    override fun deleted(c: Chat) {
+        Bg.run({ Api.deleteChat(c.id) }) { r ->
+            if (r.isFailure) return@run Toaster.show("Delete failed")
+            App.chats.removeAll { it.id == c.id }; Cache.saveChats(App.chats); Cache.forgetChat(c.id)
+            if (App.chatId == c.id) newChat() else sidebar.render(); Toaster.show("Chat deleted")
+        }
+    }
+    private fun restoreDraft() { composer.setText(Cache.draft(App.chatId)); syncSend() }
+
+    // ================================================================ composer
+    private fun syncSend() {
+        val t = composer.text().trim(); val f = App.file
+        composer.setSendEnabled(when { App.generating -> true; App.editing != null -> !App.busy && (t.isNotEmpty() || App.editPrefix.isNotEmpty()); else -> !App.busy && (t.isNotEmpty() || f != null) && (f == null || f.ok) })
+    }
+    private fun setGenerating(v: Boolean) { App.generating = v; App.stopping = false; composer.setGenerating(v); syncSend(); pf.generating(v)
+        caretAnim?.cancel(); if (v) caretAnim = ValueAnimator.ofFloat(0f, 1f).apply { duration = 900; repeatCount = ValueAnimator.INFINITE; addUpdateListener { Caret.phase = it.animatedValue as Float; liveRow()?.tick() }; start() } }
+    private fun liveRow(): AssistRow? { val m = Live.msg ?: return null; for (i in 0 until list.childCount) { val c = list.getChildAt(i); if (c is AssistRow && c.message === m) return c }; return null }
+
+    // ---- "+" menu, model menu
+    private fun plusMenu() {
+        val items = ArrayList<MenuItem>()
+        if (App.editing == null) items.add(MenuItem("Upload a file", "file") { chooseFile() })
+        if (App.webAvail) items.add(MenuItem("Web search", "globe", kind = "switch", on = App.webOn(), closeOnTap = false) { sw -> Prefs.set("web", sw?.on == true) })
+        if (items.isNotEmpty()) { composer.plusOpen(true); Pop.show(composer.plus, items, above = true, minDp = 250, onClose = { composer.plusOpen(false) }) }
+    }
+    private var genSpace: String? = null
+    private var modelList: JSONArray = JSONArray().put(jsonOf("id" to "xenon-nano", "name" to "Xenon-Nano"))
+    private fun currentModel(): JSONObject {
+        val id = Prefs.str("model"); val l = (0 until modelList.length()).map { modelList.getJSONObject(it) }
+        return l.firstOrNull { it.optString("id") == id } ?: l.firstOrNull { it.optString("id") == Prefs.str("modelDefault") } ?: l.first()
+    }
+    private fun levelOf(m: JSONObject): String? { val l = m.optJSONArray("levels") ?: return null; if (l.length() == 0) return null; val want = Prefs.str("level"); return if ((0 until l.length()).any { l.optString(it) == want }) want else "base" }
+    private fun modelLabel(m: JSONObject): String = m.optString("name", "Xenon-Nano") + if (levelOf(m) == "high") " · High" else ""
+    private fun syncSpace() { val s = currentModel().optString("space"); App.spaceBase = if (s.isNotEmpty()) s else null }
+    private fun renderModels() {
+        Prefs.str("models")?.let { try { val j = JSONArray(it); if (j.length() > 0) modelList = j } catch (_: Throwable) {} }
+        composer.setModelName(modelLabel(currentModel())); syncSpace()
+    }
+    private fun fetchModels() {
+        Bg.run({ val r = Http.call("GET", "${Cfg.SITE}/models.json", mapOf("Cache-Control" to "no-cache")); if (r.code != 200) null else JSONObject(r.body) }) { res ->
+            val j = res.getOrNull() ?: return@run; val a = j.optJSONArray("models") ?: return@run
+            val ok = JSONArray(); for (i in 0 until Math.min(8, a.length())) { val m = a.optJSONObject(i) ?: continue; if (m.optString("id").length in 1..39 && m.optString("name").length in 1..23) ok.put(m) }
+            if (ok.length() == 0) return@run; modelList = ok; Prefs.set("models", ok.toString()); Prefs.set("modelDefault", j.optString("default")); composer.setModelName(modelLabel(currentModel())); syncSpace()
+        }
+    }
+    private fun fetchWebAvail() { Bg.run({ Api.models() }) { r -> r.onSuccess { a -> val any = (0 until a.length()).any { a.getJSONObject(it).optBoolean("search") }; App.webAvail = any; Prefs.set("webAvail", any) } } }
+    private fun levelName(l: String) = if (l == "base") "Medium" else l.replaceFirstChar { it.uppercase() }
+    private fun effortMenu() {
+        val cm = currentModel(); val lv = cm.optJSONArray("levels") ?: return
+        val items = (0 until lv.length()).map { lv.optString(it) }.map { l -> MenuItem(levelName(l), kind = "check", on = levelOf(cm) == l) { Prefs.set("level", l); composer.setModelName(modelLabel(cm)) } }
+        composer.modelOpen(true); Pop.show(composer.modelBtn, items, above = true, minDp = 170, onClose = { composer.modelOpen(false) })
+    }
+    private fun modelMenu() {
+        val cur = currentModel().optString("id"); val items = (0 until modelList.length()).map { modelList.getJSONObject(it) }.map { m -> MenuItem(m.optString("name"), kind = "check", on = m.optString("id") == cur) { Prefs.set("model", m.optString("id")); composer.setModelName(modelLabel(m)); syncSpace() } }.toMutableList()
+        val cm = currentModel(); val lv = cm.optJSONArray("levels")
+        if (lv != null && lv.length() > 0) items.add(MenuItem("Effort", sub = levelName(levelOf(cm) ?: "base"), kind = "normal") { effortMenu() })
+        composer.modelOpen(true); Pop.show(composer.modelBtn, items, above = true, minDp = 170, onClose = { composer.modelOpen(false) })
+    }
+
+    // ---- files
+    private fun chooseFile() {
+        pf.pickFile(Files.ACCEPT) { f ->
+            if (f == null) return@pickFile
+            val audio = Files.AUDIO_EXT.matches(f.name); composer.showChip(f.name, if (audio) "Listening…" else "Reading…"); App.file = null; syncSend()
+            val used = App.chat(App.chatId)?.contextTokens ?: 0
+            Bg.run({ Files.read(f, App.chatId, used) }) { r ->
+                r.onSuccess { a -> App.file = a; composer.showChip(a.name, if (a.ok) "${Fmt.tokens(a.tokens)} tokens" else "Too long: ${Fmt.tokens(a.tokens)} / ${Fmt.tokens(a.allowed)} tokens", !a.ok) }
+                 .onFailure { clearFile(); Toaster.show(it.message ?: "Couldn't read that file") }
+                syncSend()
+            }
+        }
+    }
+    private fun clearFile() { App.file = null; composer.clearChip() }
+
+    // ---- voice
+    private fun startRec() {
+        if (composer.recording || App.generating) return
+        Perm.ask(Host.act, Manifest.permission.RECORD_AUDIO) { ok ->
+            if (!ok) return@ask Toaster.show("Allow the microphone to dictate")
+            val r = Recorder(); if (!r.start()) return@ask Toaster.show("Couldn't start the microphone")
+            rec = r; recId++; composer.showRecording(true); hideKeyboard()
+            val t = object : Runnable { override fun run() { val rr = rec ?: return; if (!composer.recording) return; composer.setTime(rr.seconds); if (rr.seconds >= Recorder.MAX_SECS - 3) { finishRec(true); return }; postDelayed(this, 250) } }; recTick = t; postDelayed(t, 250)
+        }
+    }
+    private fun finishRec(send: Boolean) {
+        val r = rec ?: return; recTick?.let { removeCallbacks(it) }; val my = ++recId
+        if (!send) { r.cancel(); rec = null; composer.showRecording(false); return }
+        composer.setBusy(true, "Transcribing…"); composer.recCancel.setOnClickListener { recId++; rec = null; composer.showRecording(false); composer.recCancel.setOnClickListener { finishRec(false) } }
+        Bg.run({ val wav = r.stop() ?: throw Exception("Didn't catch anything"); val b64 = android.util.Base64.encodeToString(wav, android.util.Base64.NO_WRAP); val j = JSONObject(Api.transcribe(b64, "dictation")); if (j.has("error")) throw Exception(j.getString("error")); j.optString("text") }) { res ->
+            if (recId != my) return@run; rec = null; composer.recCancel.setOnClickListener { finishRec(false) }; composer.showRecording(false)
+            res.onSuccess { t -> post { insertText(t) } }.onFailure { Toaster.show(Fmt.friendly(it)) }
+        }
+    }
+    private fun insertText(t0: String) {
+        val t = t0.trim(); if (t.isEmpty()) return Toaster.show("Didn't catch anything")
+        val v = composer.text(); composer.setText(((if (v.isNotEmpty() && !v.last().isWhitespace()) "$v " else v) + t).take(8000)); composer.input.requestFocus()
+    }
+
+    // ================================================================ sending
+    private var langOk: String? = null
+    private fun send() {
+        if (App.generating) return stopGen()
+        val text = composer.text().trim()
+        if (App.editing != null) { if ((text.isNotEmpty() || App.editPrefix.isNotEmpty()) && !App.busy) submitEdit(text); return }
+        val f = App.file; if ((text.isEmpty() && f == null) || App.busy || (f != null && !f.ok)) return
+        if (text.isNotEmpty() && langOk != text) {                                       // first find out what language it is: he only reads English, other languages are translated on the phone
+            Tr.detect(text) { l -> if (l != "en" && !Tr.supported(l)) Toaster.show("Xenon can't read that language yet. Please write in English.") else { langOk = text; send() } }
+            return
+        }
+        langOk = null
+        val content = ((if (f != null) "[File: ${f.name}]\n${f.text}\n[End of file]\n\n" else "") + text).trim()
+        App.busy = true; dropFailed(); removeSupport(); val tmp = Msg(null, "user", content); hideKeyboard()
+        composer.setText(""); clearFile(); Cache.saveDraft(App.chatId, ""); syncSend()
+        App.messages.add(tmp); adapter.enterMsgs.add(tmp); refreshList(); list.toBottom()
+        val title = Fmt.shortTitle(text.ifEmpty { f?.name ?: "New chat" }); val model = currentModel().optString("id", "xenon-lite"); val hadChat = App.chatId
+        stream(false, {
+            var cid = hadChat
+            if (cid == null) { val c = Api.newChat(title, "xenon-lite"); cid = c.id; Bg.ui { App.chats.add(0, c); App.chatId = c.id; sidebar.render(); updateTitle() } }
+            val saved = Api.addUserMessage(cid, content); Bg.ui { tmp.id = saved.id; refreshList() }; cid
+        }) { _ -> App.messages.remove(tmp); refreshList(); composer.setText(text); Toaster.show("Couldn't send. Check your connection.") }
+    }
+    private fun regenerate0() {
+        if (App.busy) return; App.busy = true; syncSend(); dropFailed(); removeSupport()
+        if (App.messages.lastOrNull()?.role == "assistant") App.messages.removeAt(App.messages.size - 1)
+        refreshList(); stream(true, null) { _ -> }
+    }
+    override fun regenerate() = regenerate0()
+    private fun history(skip: Msg): String {
+        val withSearch = App.messages.filter { it !== skip && it.role == "assistant" && it.search != null }.takeLast(2).toSet(); val a = JSONArray()
+        for (x in App.messages) { if (x === skip || x.content.isEmpty() || x.role == "support" || x.role == "skel") continue
+            val o = jsonOf("role" to x.role, "content" to (if (x.role == "user") x.en ?: x.content else x.content))
+            if (x in withSearch) { val s = x.search!!; val res = JSONArray(); val rr = s.optJSONArray("results"); if (rr != null) for (i in 0 until rr.length()) { val r = rr.getJSONObject(i); res.put(jsonOf("domain" to r.opt("domain"), "title" to r.opt("title"), "snippet" to r.opt("snippet"), "url" to r.opt("url"))) }
+                o.put("search", jsonOf("query" to s.opt("query"), "results" to res, "sources" to (s.optJSONArray("sources") ?: JSONArray()))) }
+            a.put(o) }
+        return a.toString()
+    }
+    /** prep runs on a background thread and returns the chat id; if it fails, the caller undoes the send */
+    private fun stream(regen: Boolean, prep: (() -> String)?, onPrepFail: (Throwable) -> Unit) {
+        val m = Msg(null, "assistant", ""); App.messages.add(m); adapter.enterMsgs.add(m); Live.clear(); Live.msg = m; Live.t0 = 0
+        Live.onRetry = { dropFailed(); regenerate0() }
+        setGenerating(true); refreshList(); list.toBottom()
+        Tr.prepare(App.messages.filter { it !== m }) {
+            m.tl = Tr.target(App.messages)
+            val run = Run(m); val hist = history(m); val web = App.webOn(); val cmod = currentModel(); val model = cmod.optString("id", "xenon-lite"); val mspace = cmod.optString("space").ifEmpty { null }; val mthink = levelOf(cmod); val mreply = Math.max(512, cmod.optInt("maxReply", 0)); genSpace = mspace
+            Bg.stream {
+                val cid: String = try { prep?.invoke() ?: App.chatId!! } catch (e: Throwable) { Bg.ui { Live.clear(); App.messages.remove(m); refreshList(); setGenerating(false); App.busy = false; syncSend(); onPrepFail(e) }; return@stream }
+                try {
+                    Api.chat(cid, regen, model, 0.7, 0.9, mreply, web, hist, mspace, mthink) { ev -> Bg.ui { onEvent(run, cid, ev) }; !run.finished || true }
+                    Bg.ui { if (!run.finished) finish(run, cid) }
+                } catch (e: Throwable) { Bg.ui { fail(run, e) } }
+            }
+        }
+    }
+    private fun onEvent(r: Run, cid: String, ev: JSONObject) {
+        val m = r.m
+        when (ev.optString("t")) {
+            "delta" -> { if (Live.t0 == 0L) Live.t0 = System.currentTimeMillis(); m.content += ev.optString("v"); scheduleRender() }
+            "status" -> { val v = ev.optString("v"); if (v.isNotEmpty()) Live.status = v else { m.content = ""; Live.status = null }; scheduleRender() }
+            "done" -> {
+                r.finished = true; ev.optJSONObject("search")?.let { m.search = it }
+                if (!ev.isNull("id") && ev.has("id")) m.id = ev.optLong("id"); if (ev.has("tokens") && !ev.isNull("tokens")) m.tokens = ev.optInt("tokens"); if (ev.has("tps") && !ev.isNull("tps")) m.tps = ev.optDouble("tps")
+                m.content = (if (ev.has("final") && !ev.isNull("final")) ev.optString("final") else m.content).trim().ifEmpty { "…" }; finish(r, cid)
+            }
+            "saved" -> { if (!ev.isNull("id") && ev.has("id") && ev.optLong("id") != 0L) { m.id = ev.optLong("id"); Cache.saveMessages(cid, App.messages) } else Toaster.show("Couldn't save that reply") }
+            "stopped" -> { r.finished = true; Live.clear(); App.messages.remove(m); refreshList(); endRun() }
+            "full" -> { r.finished = true; Live.clear(); App.messages.remove(m); refreshList(); setFull(true); endRun() }
+            "error" -> fail(r, Exception(ev.optString("v")))
+        }
+    }
+    private fun scheduleRender() { if (renderPending) return; renderPending = true; Choreographer.getInstance().postFrameCallback { renderPending = false; val m = Live.msg; val row = liveRow(); if (m != null && row != null) row.bind(m, true) else if (m != null) adapter.notifyDataSetChanged() } }
+    private fun finish(r: Run, cid: String) {
+        r.finished = true; val m = r.m
+        val sp = Md.split(m.content, false); if (sp.think.isNotEmpty() && Live.t0 > 0) m.thinkSecs = (System.currentTimeMillis() - Live.t0) / 1000.0
+        Live.clear(); App.busy = false; setGenerating(false); refreshList()
+        m.tl?.let { tl -> if (sp.answer.isEmpty()) m.tl = null else Tr.fromEnglish(sp.answer, tl) { t -> if (t != null) m.shown = t else m.tl = null; refreshList() } }
+        App.chat(cid)?.let { c -> c.updatedAt = java.text.SimpleDateFormat("yyyy-MM-dd'T'HH:mm:ss", java.util.Locale.US).also { it.timeZone = java.util.TimeZone.getTimeZone("UTC") }.format(java.util.Date()) + "Z"; App.chats.remove(c); App.chats.add(0, c); sidebar.render(); Cache.saveChats(App.chats) }
+        Cache.saveMessages(cid, App.messages); App.touch()
+        val answer = Md.answerOf(m.content).replace(Regex("\\s+"), " ").trim().take(300)
+        pf.notifyReply(cid, App.chat(cid)?.title ?: "Xenon", answer, pf.foreground() && App.chatId == cid)
+        maybeSupport(cid); syncSend()
+    }
+    private fun fail(r: Run, e: Throwable) { if (r.finished) return; r.finished = true; Live.error = Fmt.friendly(e); App.busy = false; setGenerating(false); refreshList(); syncSend() }
+    private fun endRun() { App.busy = false; setGenerating(false); syncSend() }
+    private fun stopGen() {
+        if (!App.generating || App.stopping) return; App.stopping = true; val cid = App.chatId
+        Bg.stream { for (i in 0 until 40) { if (!App.generating) break; try { Api.stop(cid, genSpace ?: Cfg.SPACE) } catch (_: Throwable) {}; try { Thread.sleep(400) } catch (_: Throwable) {} } }
+    }
+
+    // ---- editing
+    override fun edit(m: Msg) {
+        if (App.busy) return; val f = Fmt.FILE_RE.find(m.content)
+        App.editing = m; App.editPrefix = f?.value ?: ""; clearFile(); composer.showEdit(true)
+        if (f != null) { composer.showChip(f.groupValues[1], "attached"); composer.onChipRemove = { App.editPrefix = ""; clearFile(); syncSend() } }
+        composer.setText(m.content.substring(App.editPrefix.length)); composer.input.requestFocus(); syncSend()
+        (ctx.getSystemService(Context.INPUT_METHOD_SERVICE) as android.view.inputmethod.InputMethodManager).showSoftInput(composer.input, 0)
+    }
+    private fun stopEdit() { App.editing = null; App.editPrefix = ""; clearFile(); composer.showEdit(false); composer.onChipRemove = { clearFile(); syncSend() }; composer.setText(""); syncSend() }
+    private fun submitEdit(text: String) {
+        val m = App.editing ?: return; val prefix = App.editPrefix; val content = (prefix + text).trim(); if (content.isEmpty()) return
+        App.busy = true; syncSend(); stopEdit(); hideKeyboard()
+        val i = App.messages.indexOfFirst { it.id == m.id && m.id != null }; if (i < 0) { App.busy = false; syncSend(); return }
+        App.messages = ArrayList(App.messages.subList(0, i + 1)); App.messages[i].content = content; App.messages[i].lang = null; App.messages[i].en = null; refreshList()
+        val fm = Fmt.FILE_RE.find(prefix); val titleSrc = text.ifEmpty { fm?.groupValues?.get(1) ?: "New chat" }; val cid = App.chatId!!
+        stream(true, {
+            Api.editMessage(m.id!!, content)
+            if (i == 0) { val t = Fmt.shortTitle(titleSrc); try { Api.renameChat(cid, t); Bg.ui { App.chat(cid)?.title = t; sidebar.render(); Cache.saveChats(App.chats); updateTitle() } } catch (_: Throwable) {} }
+            Api.deleteAfter(cid, m.id!!); cid
+        }) { _ -> Toaster.show("Edit failed"); openChat(cid) }
+    }
+
+    // ================================================================ row actions
+    override fun copy(text: String, done: () -> Unit) { (ctx.getSystemService(Context.CLIPBOARD_SERVICE) as ClipboardManager).setPrimaryClip(ClipData.newPlainText("Xenon", text)); done() }
+    override fun openFile(name: String, text: String) { hideKeyboard(); Dialogs.fileViewer(name, text) }
+    override fun openSource(r: JSONObject) {
+        val url = r.optString("url"); if (!url.startsWith("https://", true)) return Toaster.show("Blocked: that link isn't secure")
+        if (r.optBoolean("safe")) return pf.openUrl(url)
+        Toaster.show("Checking the link…"); Bg.run({ Api.checkLink(url) }) { res -> if (res.getOrDefault(false)) pf.openUrl(url) else Toaster.show("Blocked: that link isn't safe") }
+    }
+    private fun maybeSupport(cid: String) {
+        if (Prefs.str("support") == "off") return
+        val n = App.messages.count { it.role == "user" }; val key = "$cid:$n"; if ((n != 3 && n != 15) || !supportShown.add(key)) return
+        val sm = Msg(null, "support", ""); App.messages.add(sm); adapter.enterMsgs.add(sm); refreshList(); list.toBottom()
+    }
+    override fun supportOpen() { Prefs.set("support", "off"); removeSupport(); refreshList(); pf.openUrl(Cfg.KOFI) }
+    override fun supportDismiss() { Prefs.set("support", "off"); removeSupport(); refreshList() }
+
+    // ================================================================ sidebar: profile + settings
+    override fun settings() {
+        close(); Dialogs.settings(pf.version(), { pf.updateState() }, { pf.checkUpdate() }, { pf.installUpdate() }, { pf.openUrl(Cfg.KOFI) })
+    }
+    fun onUpdateState(j: JSONObject) { sidebar.dot.visibility = if (j.optString("state") == "available") VISIBLE else GONE; Settings.listener?.invoke(j) }
+    override fun profile() {
+        close(); val s = Sheet(420); s.title("Profile")
+        val pfp = FrameLayout(ctx); val av = AvatarView(ctx); av.set(avatarBmp, App.name); val big = ctx.px(112f)
+        pfp.addView(av, FrameLayout.LayoutParams(MATCH, MATCH)); val spin = object : View(ctx) { private val p = Paint(Paint.ANTI_ALIAS_FLAG).apply { style = Paint.Style.STROKE; color = Pal.TEXT; strokeWidth = ctx.fdp(2f) }; private var a: ValueAnimator? = null; private var d = 0f
+            override fun onAttachedToWindow() { super.onAttachedToWindow(); a = ValueAnimator.ofFloat(0f, 360f).apply { duration = 800; repeatCount = ValueAnimator.INFINITE; interpolator = android.view.animation.LinearInterpolator(); addUpdateListener { d = it.animatedValue as Float; invalidate() }; start() } }
+            override fun onDetachedFromWindow() { a?.cancel(); super.onDetachedFromWindow() }
+            override fun onDraw(c: Canvas) { c.drawArc(ctx.fdp(1f), ctx.fdp(1f), width - ctx.fdp(1f), height - ctx.fdp(1f), d - 90f, 90f, false, p) } }
+        spin.visibility = GONE; pfp.addView(spin, FrameLayout.LayoutParams(MATCH, MATCH))
+        val cam = FrameLayout(ctx).apply { background = box(Pal.TEXT, 999f, ctx, Pal.RAISE, 3f) }; cam.addView(Ico(ctx, "camera", 16, 2f, Pal.INK), FrameLayout.LayoutParams(ctx.px(16f), ctx.px(16f), Gravity.CENTER))
+        pfp.addView(cam, FrameLayout.LayoutParams(ctx.px(34f), ctx.px(34f), Gravity.BOTTOM or Gravity.END).apply { rightMargin = ctx.px(2f); bottomMargin = ctx.px(2f) })
+        val holder = FrameLayout(ctx); holder.addView(pfp, FrameLayout.LayoutParams(big, big, Gravity.CENTER_HORIZONTAL))
+        pfp.isClickable = true; pfp.pressFx(56f, 0.97f)
+        val setBusy = { b: Boolean -> spin.visibility = if (b) VISIBLE else GONE }
+        pfp.setOnClickListener {
+            if (App.avatarPath == null) pickAvatar(s, av, setBusy)
+            else Pop.show(pfp, listOf(MenuItem("Change photo", "camera") { pickAvatar(s, av, setBusy) }, MenuItem("Remove photo", "trash", kind = "danger") { removeAvatar(av) }), above = false, widthDp = 230, gapDp = 10f, center = true)
+        }
+        s.add(holder)
+        s.add(View(ctx))                                                           // the page's empty menu wrapper: no height, but still a 16px gap on both sides
+        val lab = LinearLayout(ctx).apply { orientation = LinearLayout.VERTICAL }; lab.addView(text(ctx, "Display name", 13f, Pal.MUTED)); val nm = field(ctx, "", sizeDp = 13f).apply { setText(App.name); filters = arrayOf(android.text.InputFilter.LengthFilter(40)) }; lab.addView(nm, lp(MATCH, WRAP).apply { topMargin = ctx.px(8f) }); s.add(lab)
+        val save = button(ctx, "Save", "primary"); s.add(save)
+        save.setOnClickListener {
+            val n = nm.text.toString().trim().take(40); if (n.isEmpty()) { nm.requestFocus(); return@setOnClickListener }
+            save.isEnabled = false; save.alpha = 0.4f
+            Bg.run({ Api.setName(n) }) { r -> save.isEnabled = true; save.alpha = 1f; if (r.isFailure) Toaster.show("Couldn't save") else { App.name = n; Cache.saveProfile(n, App.avatarPath); paintProfile(); s.close(); Toaster.show("Saved") } }
+        }
+        val list = LinearLayout(ctx).apply { orientation = LinearLayout.VERTICAL }
+        list.addView(View(ctx).apply { setBackgroundColor(Pal.LINE) }, lp(MATCH, ctx.px(1f))); list.addView(View(ctx), lp(MATCH, ctx.px(8f)))
+        fun item(icon: String, label: String, color: Int, tap: () -> Unit) = LinearLayout(ctx).apply { orientation = LinearLayout.HORIZONTAL; gravity = Gravity.CENTER_VERTICAL; setPadding(ctx.px(16f), ctx.px(13f), ctx.px(16f), ctx.px(13f)); isClickable = true; pressFx(12f, 0.98f)
+            addView(Ico(ctx, icon, 20, 1.8f, color), LinearLayout.LayoutParams(ctx.px(20f), ctx.px(20f)).apply { rightMargin = ctx.px(12f) }); addView(text(ctx, label, 15f, color)); setOnClickListener { tap() } }
+        fun bleed() = lp(MATCH, WRAP).apply { leftMargin = -ctx.px(10f); rightMargin = -ctx.px(10f) }
+        list.addView(item("link", "Privacy policy", Pal.MUTED) { pf.openUrl("${Cfg.SITE}/#privacy") }, bleed())
+        list.addView(item("out", "Sign out", Pal.MUTED) { s.close { signOut() } }, bleed())
+        list.addView(item("trash", "Delete account", Pal.DANGER) { s.close { deleteAccount() } }, bleed())
+        s.add(list, 4f)
+        s.show(); s.rise()
+    }
+    private fun pickAvatar(sheet: Sheet, av: AvatarView, busy: (Boolean) -> Unit) {
+        pf.pickImage { uri ->
+            if (uri == null) return@pickImage
+            Bg.run({ val bytes = ctx.contentResolver.openInputStream(uri)!!.use { it.readBytes() }; val gif = bytes.size > 6 && String(bytes, 0, 4, Charsets.ISO_8859_1) == "GIF8"
+                if (gif && bytes.size > 15 * 1024 * 1024) throw Exception("That GIF is too big (max 15 MB).")
+                val o = BitmapFactory.Options().apply { inJustDecodeBounds = true }; BitmapFactory.decodeByteArray(bytes, 0, bytes.size, o)
+                if (o.outWidth <= 0) throw Exception("Use a PNG, JPG, WebP or GIF.")
+                var sample = 1; while (Math.max(o.outWidth, o.outHeight) / sample > 2400) sample *= 2
+                val bmp = BitmapFactory.decodeByteArray(bytes, 0, bytes.size, BitmapFactory.Options().apply { inSampleSize = sample }) ?: throw Exception("Couldn't open that picture.")
+                Triple(bytes, bmp, Pair(gif, sample)) }) { r ->
+                r.onFailure { Toaster.show(it.message ?: "Couldn't open that picture.") }.onSuccess { (bytes, bmp, meta) ->
+                    Dialogs.crop(bmp, if (meta.first) bytes else null) { c ->
+                        if (c == null) return@crop; busy(true)
+                        Bg.run({ val gif = meta.first; val path = "${Session.userId}/avatar-${System.currentTimeMillis()}.${if (gif) "gif" else "webp"}"
+                            val data: ByteArray = if (gif) { val s = Api.cropGif(android.util.Base64.encodeToString(bytes, android.util.Base64.NO_WRAP), (c.x * meta.second).toDouble(), (c.y * meta.second).toDouble(), (c.size * meta.second).toDouble()); if (s.startsWith("ERR")) throw Exception(s.removePrefix("ERR").trim()); android.util.Base64.decode(s, android.util.Base64.DEFAULT) }
+                            else { val out = Bitmap.createBitmap(256, 256, Bitmap.Config.ARGB_8888); Canvas(out).drawBitmap(bmp, android.graphics.Rect(c.x.toInt(), c.y.toInt(), (c.x + c.size).toInt(), (c.y + c.size).toInt()), android.graphics.Rect(0, 0, 256, 256), Paint(Paint.FILTER_BITMAP_FLAG)); val bo = ByteArrayOutputStream(); @Suppress("DEPRECATION") out.compress(Bitmap.CompressFormat.WEBP, 92, bo); bo.toByteArray() }
+                            Api.uploadAvatar(path, data, if (gif) "image/gif" else "image/webp"); val old = App.avatarPath; Api.setAvatar(path); if (old != null) Api.removeAvatar(old); path }) { res ->
+                            busy(false); res.onSuccess { p -> App.avatarPath = p; Cache.saveProfile(App.name, p); Avatars.load(p) { b -> avatarBmp = b; av.set(b, App.name); paintProfile() }; Toaster.show("Photo updated") }.onFailure { Toaster.show(it.message?.takeIf { m -> m.length < 90 } ?: "Upload failed. Try another picture.") } }
+                    }
+                }
+            }
+        }
+    }
+    private fun removeAvatar(av: AvatarView) {
+        val old = App.avatarPath ?: return
+        Bg.run({ Api.setAvatar(null); Api.removeAvatar(old) }) { r -> if (r.isFailure) Toaster.show("Couldn't remove photo") else { App.avatarPath = null; avatarBmp = null; Cache.saveProfile(App.name, null); av.set(null, App.name); paintProfile(); Toaster.show("Photo removed") } }
+    }
+    private fun signOut() {
+        Dialogs.passwordGate("Sign out?", "Enter your password to sign out.", "Sign out", false, { pw -> if (Session.verifyPassword(pw)) null else "Wrong password." }) { ok -> if (ok) { Cache.wipeUser(); Session.signOut(); pf.signedOut() } }
+    }
+    private fun deleteAccount() {
+        Dialogs.passwordGate("Delete your account?", "Your login, chats, messages and profile picture are deleted forever. Enter your password to confirm.", "Delete account", true, { pw -> val r = Api.deleteAccount(pw); if (r == "OK") null else r.replace(Regex("^ERR\\s*"), "").ifEmpty { "Something went wrong." } }) { ok -> if (ok) { Cache.wipeUser(); Session.wipeLocal(); pf.signedOut(); Toaster.show("Account deleted") } }
+    }
+
+    /** back button: close what is open on this screen. Returns true if it did. */
+    fun handleBack(): Boolean {
+        if (composer.recording) { finishRec(false); return true }
+        if (App.editing != null) { stopEdit(); return true }
+        return false
+    }
+    fun openChatFromNotification(id: String) { if (App.chats.any { it.id == id }) openChat(id) else loadChats { openChat(id) } }
+}
