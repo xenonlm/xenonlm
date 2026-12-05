@@ -1,12 +1,11 @@
 # Open items
 
-Last verified: 2026-12-02
+Last verified: 2026-12-05
 
 ## Waiting on the owner
-1. Approve the repo import and structure (`app/`, `website/`, `backend/`, `models/`), with a strict `.gitignore`.
+1. Done: the repo import and structure are on `main` (commit 5d8a7ea, approved by the owner).
 2. Decide the UUID migration: chats and messages use UUIDs today. Only Supabase's auth ids must stay.
-3. Review the Qwen removal: `engine_x3.py`, `xenon_sys.txt`, `tzplace.py` and all llama.cpp, GGUF and KV-cache code are deleted from `backend/app.py` (Dec 2, awaiting commit approval). Round-1 fine-tune builders in `models/` still name Qwen3-4B as the data writer; kept as training history.
-4. Decide whether the scheduled notes run may push its updates automatically.
+3. Review the Qwen removal: `engine_x3.py`, `xenon_sys.txt`, `tzplace.py` and all llama.cpp, GGUF and KV-cache code are deleted from `backend/app.py` (committed in 5d8a7ea, Dec 2). The Hugging Face Space still runs the old files until redeployed. Round-1 fine-tune builders in `models/` still name Qwen3-4B as the data writer; kept as training history.
 
 ## Security and quality
 - Enable leaked-password protection in Supabase.

@@ -1,6 +1,6 @@
 # Models
 
-Last verified: 2026-12-02
+Last verified: 2026-12-05
 
 ## Specifications
 | | Nano 154M | Nano 412M |
@@ -29,4 +29,4 @@ The 412M base saw 83 of the owner's own cleaned chats (names and locations remov
 Multi-digit math, unseen games (dead buttons; only the guess-number and math-quiz games work), copying old training rows, searching only when told to, 512-token context.
 
 ## Evaluation
-No formal benchmarks were ever run. Existing checks are 35 hand prompts and a copy check. Closing this gap is an open item.
+No formal benchmarks were ever run. Existing checks are 42 hand prompts (`backend/tools/eval_prompts.json`) and a copy check. Closing this gap is an open item.

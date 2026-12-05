@@ -1,6 +1,6 @@
 # Infrastructure
 
-Last verified: 2026-12-02
+Last verified: 2026-12-05
 
 ## Domain and site
 - xenonlm.com and www are custom domains of the Cloudflare Worker `xenonlm` (registrar: Cloudflare, expires 2027-11-24). www redirects to the apex.
@@ -9,11 +9,13 @@ Last verified: 2026-12-02
 
 ## Hugging Face
 - Space `haythamuwu/nano`: public on purpose (a private Space breaks the API). Model repo mounted read-only at `/model`.
-- Space variable names: GRADIO_SSR_MODE, MODEL_ID, SUPABASE_URL, SUPABASE_PUBLISHABLE_KEY, XENON_FORMAT (no longer read; the backend is Nano-only), XENON_CTX (1024), XENON_MAX_REPLY (160, 154M only), XENON_THREADS (8), XENON_V2_CALC (0). Secret names: SUPABASE_SECRET_KEY, TAVILY_API_KEY.
+- Space variable names: GRADIO_SSR_MODE, MODEL_ID, SUPABASE_URL, SUPABASE_PUBLISHABLE_KEY, XENON_FORMAT (no longer read; the backend is Nano-only), XENON_CTX (1024), XENON_MAX_REPLY (160, 154M only), XENON_THREADS (8), XENON_V2_CALC (0). Live values were last read on Dec 2. Other names the code reads, with code defaults: XENON_OFFLINE, XENON_CT2 (1), XENON_CT2_TYPE (int8), XENON_SECOND_DIR (v3), XENON_SECOND_MAX_REPLY (448), XENON_V2 (1), XENON_V2_TEMP (0.3), XENON_V2_REP (1.0), XENON_V2_CALC (on unless 0), XENON_STT (small.en), XENON_STT_THREADS (6); XENON_THREADS defaults to min(CPUs, 8). Secret names: SUPABASE_SECRET_KEY, TAVILY_API_KEY.
+- The Space repo still holds the retired `engine_x3.py`, `xenon_sys.txt` and `tzplace.py` and the old `app.py` (checked Dec 5). GitHub `main` has the Nano-only backend; the Space has not been updated from it.
 - The live 412M is configured through legacy `XENON_V2_*` and `XENON_SECOND_*` names.
 - Private repos: `xenon-nano` (live weights), `xenon-nano-v2-base-ckpt` (4.9 GB base checkpoint), `xenon-nano-154m-archive`.
 
 ## Supabase (project "Xenon", region ap-south-1)
+- Dec 5: the Supabase connector in the automated run lists only two other projects, so the claims below were not re-checked and stay as verified on Dec 2.
 - Tables: `profiles`, `chats`, `messages`. Bucket `avatars` (public, 5 MB, images only). No edge functions. Six migrations, not yet saved in the repo.
 - Row-level security: users read and write only their own rows. Users can insert only user-role messages; assistant messages are written by the server through `save_reply`. All custom functions are executable only by the service role. Triggers limit insert rates.
 - Open advisory: leaked-password protection is disabled.
@@ -27,4 +29,4 @@ Last verified: 2026-12-02
 Base-model pretraining only. The monthly budget was used up on 2026-12-02. Any spend needs the owner's approval.
 
 ## Search
-Tavily, 1,000 searches per month. Real responses used for training are cached privately and must not be lost or published.
+Tavily; `backend/search.py` caps everyone together at 180 searches a week (comment: plan allows 200 a week). The earlier note of 1,000 a month is unconfirmed; check the Tavily plan. Real responses used for training are cached privately and must not be lost or published.
