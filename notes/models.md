@@ -1,6 +1,6 @@
 # Models
 
-Last verified: 2026-12-05
+Last verified: 2026-12-10
 
 ## Specifications
 | | Nano 154M | Nano 412M |
@@ -19,8 +19,8 @@ The two validation losses use different validation sets and cannot be compared. 
 
 ## Chat models
 - 154M: full fine-tunes (nano-chat, foxy-chat), roughly 2.4k Haiku-written chats each. Still loaded in the Space.
-- 412M v2: LoRA rank 64 on 14.4k rows (archived).
-- 412M v3 (live): LoRA rank 64 merged, round 2, 12,481 training rows. Includes real Tavily search rows. Converted to CTranslate2 on Kaggle.
+- 412M v2: LoRA rank 64 on 14.4k rows (archived; figure from the owner's earlier session, not checkable in this repo).
+- 412M v3 (live): LoRA rank 64 merged, round 2, 12,481 training rows (same source, not checkable in this repo). Includes real Tavily search rows. Converted to CTranslate2 on Kaggle.
 
 ## Pretraining data note
 The 412M base saw 83 of the owner's own cleaned chats (names and locations removed), twice, by the owner's choice. Never read or print them; never commit them.

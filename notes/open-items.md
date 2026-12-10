@@ -1,6 +1,6 @@
 # Open items
 
-Last verified: 2026-12-05
+Last verified: 2026-12-10
 
 ## Waiting on the owner
 1. Done: the repo import and structure are on `main` (commit 5d8a7ea, approved by the owner).
