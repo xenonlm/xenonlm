@@ -9,9 +9,7 @@ import android.graphics.Bitmap
 import android.graphics.BitmapFactory
 import android.graphics.Canvas
 import android.graphics.Color
-import android.graphics.LinearGradient
 import android.graphics.Paint
-import android.graphics.Shader
 import android.graphics.drawable.Drawable
 import android.net.Uri
 import android.view.Choreographer
@@ -40,27 +38,24 @@ interface Platform {
     fun notifOn(): Boolean
     fun setNotif(on: Boolean)
     fun foreground(): Boolean
+    fun appearance(v: String)
 }
 
-class DockBg : Drawable() {
+/** a solid bar in the page colour with a 1px line along its bottom edge (the top bar) */
+class BarBg(private val linePx: Int) : Drawable() {
     private val p = Paint()
-    override fun draw(c: Canvas) { val b = bounds; p.shader = LinearGradient(0f, b.top.toFloat(), 0f, b.bottom.toFloat(), intArrayOf(0x00000000, 0xEB000000.toInt(), 0xEB000000.toInt()), floatArrayOf(0f, 0.4f, 1f), Shader.TileMode.CLAMP); c.drawRect(b, p) }
+    override fun draw(c: Canvas) { val b = bounds; p.color = Pal.BG; c.drawRect(b, p); p.color = Pal.LINE; c.drawRect(b.left.toFloat(), (b.bottom - linePx).toFloat(), b.right.toFloat(), b.bottom.toFloat(), p) }
     override fun setAlpha(a: Int) {}
     override fun setColorFilter(f: android.graphics.ColorFilter?) {}
-    @Suppress("OVERRIDE_DEPRECATION") override fun getOpacity() = android.graphics.PixelFormat.TRANSLUCENT
-}
-class TopBg : Drawable() {
-    private val p = Paint()
-    override fun draw(c: Canvas) { val b = bounds; p.shader = LinearGradient(0f, b.top.toFloat(), 0f, b.bottom.toFloat(), intArrayOf(0xF5000000.toInt(), 0xE6000000.toInt(), 0x00000000), floatArrayOf(0f, 0.55f, 1f), Shader.TileMode.CLAMP); c.drawRect(b, p) }
-    override fun setAlpha(a: Int) {}
-    override fun setColorFilter(f: android.graphics.ColorFilter?) {}
-    @Suppress("OVERRIDE_DEPRECATION") override fun getOpacity() = android.graphics.PixelFormat.TRANSLUCENT
+    @Suppress("OVERRIDE_DEPRECATION") override fun getOpacity() = android.graphics.PixelFormat.OPAQUE
 }
 
 /** the whole signed-in app: chat + sidebar. Everything the website's chat does, natively. */
 class MainView(private val ctx: Context, private val pf: Platform) : Shell(ctx), RowActions, SideActions {
     private val mainLayer = FrameLayout(ctx); private val list = MsgListView(ctx); private val adapter = MsgAdapter(ctx, this)
-    private val topbar = LinearLayout(ctx); private val topTitle = text(ctx, "", 15f, Pal.MUTED).apply { lhAbs(15f, 40f) }; private val topSpacer = View(ctx); private val bottomSpacer = View(ctx)
+    private val topbar = LinearLayout(ctx); private val topSpacer = View(ctx); private val bottomSpacer = View(ctx)
+    private val modelName = text(ctx, "Xenon-Nano", 15f, Pal.TEXT, weight = 600).apply { maxLines = 1; ellipsize = android.text.TextUtils.TruncateAt.END }
+    private val modelBtn = LinearLayout(ctx)
     private val dock = LinearLayout(ctx); private val composer = Composer(ctx); private val fullBanner = LinearLayout(ctx)
     private val netBanner = LinearLayout(ctx); private val netText = text(ctx, "", 13.5f, Pal.MUTED); private val syncBar = View(ctx)
     private val sidebar = Sidebar(ctx, this); private var scrimView = View(ctx)
@@ -72,50 +67,56 @@ class MainView(private val ctx: Context, private val pf: Platform) : Shell(ctx),
     override fun onDetachedFromWindow() { Insets.listeners.remove(insetsCb); caretAnim?.cancel(); super.onDetachedFromWindow() }
 
     init {
-        setBackgroundColor(Color.BLACK)
+        setBackgroundColor(Pal.BG)
         // list
         list.addHeaderView(topSpacer, null, false); list.addFooterView(bottomSpacer, null, false); list.adapter = adapter; mainLayer.addView(list, FrameLayout.LayoutParams(MATCH, MATCH))
         // top bar
-        topbar.orientation = LinearLayout.HORIZONTAL; topbar.background = TopBg(); topbar.gravity = Gravity.TOP
+        topbar.orientation = LinearLayout.HORIZONTAL; topbar.background = BarBg(Math.max(1, ctx.px(1f))); topbar.gravity = Gravity.CENTER_VERTICAL
         val menu = roundIcon(ctx, "menu", 40, 20, Pal.MUTED, Color.TRANSPARENT); menu.setOnClickListener { hideKeyboard(); open() }
         val nc = roundIcon(ctx, "compose", 40, 20, Pal.MUTED, Color.TRANSPARENT); nc.setOnClickListener { newChat() }
-        topTitle.gravity = Gravity.CENTER; topTitle.maxLines = 1; topTitle.ellipsize = android.text.TextUtils.TruncateAt.END; topTitle.setPadding(ctx.px(6f), 0, ctx.px(6f), 0)
-        topbar.addView(menu, LinearLayout.LayoutParams(ctx.px(40f), ctx.px(40f))); topbar.addView(topTitle, LinearLayout.LayoutParams(0, ctx.px(40f), 1f).apply { leftMargin = ctx.px(4f) }); topbar.addView(nc, LinearLayout.LayoutParams(ctx.px(40f), ctx.px(40f)).apply { leftMargin = ctx.px(4f) })
-        mainLayer.addView(topbar, FrameLayout.LayoutParams(MATCH, ctx.dp(76), Gravity.TOP))
+        // the model picker sits in the middle of the top bar (name + chevron), like the website
+        modelBtn.orientation = LinearLayout.HORIZONTAL; modelBtn.gravity = Gravity.CENTER_VERTICAL; modelBtn.setPadding(ctx.px(12f), 0, ctx.px(10f), 0)
+        modelBtn.isClickable = true; modelBtn.isFocusable = true; modelBtn.contentDescription = "Model"
+        modelBtn.background = android.graphics.drawable.StateListDrawable().apply { setExitFadeDuration(Motion.CHANGE.toInt()); val r = ctx.fdp(10f)
+            addState(intArrayOf(android.R.attr.state_selected), roundedBg(Pal.S1, r)); addState(intArrayOf(android.R.attr.state_pressed), roundedBg(Pal.S1, r)); addState(intArrayOf(), roundedBg(Color.TRANSPARENT, r)) }
+        modelBtn.addView(modelName, LinearLayout.LayoutParams(WRAP, WRAP)); modelBtn.addView(Ico(ctx, "chev", 16, 1.8f, Pal.MUTED), LinearLayout.LayoutParams(ctx.px(16f), ctx.px(16f)).apply { leftMargin = ctx.px(4f) })
+        val mid = FrameLayout(ctx); mid.addView(modelBtn, FrameLayout.LayoutParams(WRAP, ctx.px(40f), Gravity.CENTER))
+        topbar.addView(menu, LinearLayout.LayoutParams(ctx.px(40f), ctx.px(40f))); topbar.addView(mid, LinearLayout.LayoutParams(0, ctx.px(40f), 1f).apply { leftMargin = ctx.px(4f); rightMargin = ctx.px(4f) }); topbar.addView(nc, LinearLayout.LayoutParams(ctx.px(40f), ctx.px(40f)))
+        mainLayer.addView(topbar, FrameLayout.LayoutParams(MATCH, ctx.dp(52), Gravity.TOP))
         // banners
         netBanner.orientation = LinearLayout.HORIZONTAL; netBanner.gravity = Gravity.CENTER_VERTICAL; netBanner.background = box(Pal.S1, 999f, ctx, Pal.LINE_HI); netBanner.setPadding(ctx.px(17f), ctx.px(9f), ctx.px(9f), ctx.px(9f)); netBanner.visibility = GONE
         netBanner.addView(netText); val retry = button(ctx, "Retry", "retry"); retry.setOnClickListener { refreshAll() }; netBanner.addView(retry, LinearLayout.LayoutParams(WRAP, WRAP).apply { leftMargin = ctx.px(10f) })
         mainLayer.addView(netBanner, FrameLayout.LayoutParams(WRAP, WRAP, Gravity.TOP or Gravity.CENTER_HORIZONTAL))
-        syncBar.background = box(Pal.MUTED, 0f, ctx); syncBar.visibility = GONE; mainLayer.addView(syncBar, FrameLayout.LayoutParams(ctx.dp(120), ctx.dp(2), Gravity.TOP))
+        syncBar.background = box(Pal.MUTED, 0f, ctx); syncBar.visibility = GONE; mainLayer.addView(syncBar, FrameLayout.LayoutParams(MATCH, ctx.dp(2), Gravity.TOP))
         // dock: full banner or composer
-        dock.orientation = LinearLayout.VERTICAL; dock.background = DockBg()
+        dock.orientation = LinearLayout.VERTICAL; dock.setBackgroundColor(Pal.BG)
         fullBanner.orientation = LinearLayout.HORIZONTAL; fullBanner.gravity = Gravity.CENTER_VERTICAL; fullBanner.background = box(Pal.S1, 999f, ctx); fullBanner.setPadding(ctx.px(18f), ctx.px(8f), ctx.px(8f), ctx.px(8f)); fullBanner.visibility = GONE
         fullBanner.addView(text(ctx, "This chat is full.", 14f, Pal.MUTED), LinearLayout.LayoutParams(0, WRAP, 1f)); val fn = button(ctx, "New chat", "primary", small = true); fn.setOnClickListener { newChat() }; fullBanner.addView(fn, LinearLayout.LayoutParams(WRAP, WRAP).apply { leftMargin = ctx.px(12f) })
         dock.addView(fullBanner, LinearLayout.LayoutParams(MATCH, WRAP).apply { bottomMargin = ctx.px(10f) }); composer.isClickable = true; dock.addView(composer, LinearLayout.LayoutParams(MATCH, WRAP))
         mainLayer.addView(dock, FrameLayout.LayoutParams(MATCH, WRAP, Gravity.BOTTOM))
         // shell parts
-        scrimView.setBackgroundColor(0x8C000000.toInt()); scrimView.visibility = GONE; scrimView.setOnClickListener { close() }
-        val shadowV = View(ctx).apply { background = android.graphics.drawable.GradientDrawable(android.graphics.drawable.GradientDrawable.Orientation.LEFT_RIGHT, intArrayOf(0x80000000.toInt(), 0)); visibility = INVISIBLE }
+        scrimView.setBackgroundColor(Pal.SCRIM); scrimView.visibility = GONE; scrimView.setOnClickListener { close() }
+        val shadowV = View(ctx).apply { background = android.graphics.drawable.GradientDrawable(android.graphics.drawable.GradientDrawable.Orientation.LEFT_RIGHT, intArrayOf(if (Pal.dark) 0x80000000.toInt() else 0x1F000000, 0)); visibility = INVISIBLE }
         addView(mainLayer, LayoutParams(MATCH, MATCH)); addView(scrimView, LayoutParams(MATCH, MATCH)); addView(shadowV, LayoutParams(ctx.px(36f), MATCH, Gravity.START)); addView(sidebar, LayoutParams(ctx.px(280f), MATCH, Gravity.START)); this.shadow = shadowV
         main_(); wire(); applyInsets(); Insets.listeners.add(insetsCb)
         dock.viewTreeObserver.addOnGlobalLayoutListener { val h = dock.height + ctx.px(8f); if ((bottomSpacer.layoutParams?.height ?: 0) != h) { list.footerH = h; bottomSpacer.layoutParams = android.widget.AbsListView.LayoutParams(MATCH, h) } }
         Host.dockTop = { dock.height }
     }
-    private fun main_() { this.main = mainLayer; this.scrim = scrimView; this.side = sidebar; onOpenChange = { o -> if (o) { sidebar.render(); sidebar.post { sidebar.playOpen() } } } }
+    private fun main_() { this.main = mainLayer; this.scrim = scrimView; this.side = sidebar; onOpenChange = { o -> if (o) sidebar.render() } }
     private fun hideKeyboard() { (ctx.getSystemService(Context.INPUT_METHOD_SERVICE) as android.view.inputmethod.InputMethodManager).hideSoftInputFromWindow(windowToken, 0); composer.input.clearFocus() }
 
     private fun applyInsets() {
-        topbar.setPadding(ctx.px(8f) + Insets.left, ctx.px(6f) + Insets.top, ctx.px(8f) + Insets.right, 0); (topbar.layoutParams as FrameLayout.LayoutParams).height = ctx.px(76f) + Insets.top; topbar.requestLayout()
+        topbar.setPadding(ctx.px(8f) + Insets.left, Insets.top, ctx.px(8f) + Insets.right, 0); (topbar.layoutParams as FrameLayout.LayoutParams).height = ctx.px(52f) + Insets.top; topbar.requestLayout()
         topSpacer.layoutParams = android.widget.AbsListView.LayoutParams(MATCH, ctx.px(60f) + Insets.top)
-        dock.setPadding(ctx.px(12f) + Insets.left, ctx.px(30f), ctx.px(12f) + Insets.right, ctx.px(12f) + Insets.bottomOrIme)
-        (netBanner.layoutParams as FrameLayout.LayoutParams).topMargin = Insets.top + ctx.dp(52); (syncBar.layoutParams as FrameLayout.LayoutParams).topMargin = Insets.top
+        dock.setPadding(ctx.px(12f) + Insets.left, ctx.px(8f), ctx.px(12f) + Insets.right, ctx.px(12f) + Insets.bottomOrIme)
+        (netBanner.layoutParams as FrameLayout.LayoutParams).topMargin = Insets.top + ctx.dp(60); (syncBar.layoutParams as FrameLayout.LayoutParams).topMargin = Insets.top
         sidebar.pad()
     }
 
     private fun wire() {
         composer.onSend = { send() }; composer.onStop = { stopGen() }; composer.onTextChanged = { syncSend(); if (App.editing == null) { draftT?.let { removeCallbacks(it) }; val id = App.chatId; val t = composer.text(); draftT = Runnable { Cache.saveDraft(id, t) }; postDelayed(draftT, 300) } }
         composer.onEditCancel = { stopEdit() }; composer.onChipRemove = { clearFile(); syncSend() }
-        composer.plus.setOnClickListener { plusMenu() }; composer.modelBtn.setOnClickListener { modelMenu() }
+        composer.plus.setOnClickListener { plusMenu() }; modelBtn.setOnClickListener { modelMenu() }
         composer.onMic = { startRec() }; composer.recDone.setOnClickListener { finishRec(true) }; composer.recCancel.setOnClickListener { finishRec(false) }
         composer.wave.source = { rec?.levels ?: FloatArray(Recorder.BARS) }
         list.onTouchScroll = { App.touch() }
@@ -135,18 +136,16 @@ class MainView(private val ctx: Context, private val pf: Platform) : Shell(ctx),
     private fun offlineMsg() = "Can't reach the server right now. Your chats are safe."
     private fun netBanner(msg: String?) {
         netRetry?.let { removeCallbacks(it) }
-        if (msg == null) { if (netBanner.visibility == VISIBLE) netBanner.animate().alpha(0f).setDuration(200).withEndAction { netBanner.visibility = GONE }.start(); return }
-        netText.text = msg; netBanner.animate().cancel(); if (netBanner.visibility == VISIBLE) netBanner.alpha = 1f
-        if (netBanner.visibility != VISIBLE) { netBanner.visibility = VISIBLE; netBanner.alpha = 0f; netBanner.translationY = ctx.fdp(12f); netBanner.animate().alpha(1f).translationY(0f).setDuration(350).setInterpolator(Motion.EASE).start() }
+        if (msg == null) { netBanner.visibility = GONE; return }
+        netText.text = msg; if (netBanner.visibility != VISIBLE) { netBanner.visibility = VISIBLE; Motion.arrive(netBanner) }
         netRetry = Runnable { refreshAll() }; postDelayed(netRetry, 8000)
     }
     private fun syncBusy(d: Int) {
         syncN = Math.max(0, syncN + d)
-        if (syncN > 0 && syncBar.visibility != VISIBLE) { syncBar.visibility = VISIBLE; syncBar.alpha = 0f; syncBar.animate().alpha(1f).setStartDelay(450).setDuration(200).start(); sweep() }
-        else if (syncN == 0) { syncBar.animate().cancel(); syncBar.visibility = GONE; syncAnim?.cancel() }
+        if (syncN > 0 && syncAnim == null && syncShow == null) { val r = Runnable { syncShow = null; syncBar.visibility = VISIBLE; syncAnim = Motion.pulse { syncBar.alpha = it } }; syncShow = r; postDelayed(r, 450) }      // quick syncs never show it
+        else if (syncN == 0) { syncShow?.let { removeCallbacks(it) }; syncShow = null; syncAnim?.cancel(); syncAnim = null; syncBar.visibility = GONE }
     }
-    private var syncAnim: ValueAnimator? = null
-    private fun sweep() { syncAnim?.cancel(); syncAnim = ValueAnimator.ofFloat(-0.4f, 1f).apply { duration = 1100; repeatCount = ValueAnimator.INFINITE; interpolator = Motion.EASE; addUpdateListener { syncBar.translationX = (it.animatedValue as Float) * width }; start() } }
+    private var syncAnim: ValueAnimator? = null; private var syncShow: Runnable? = null
     private fun loadProfile() {
         Bg.run({ Api.profile() }) { r -> r.onSuccess { (n, a) -> App.name = n; App.avatarPath = a; paintProfile(); Cache.saveProfile(n, a) } }
     }
@@ -154,7 +153,7 @@ class MainView(private val ctx: Context, private val pf: Platform) : Shell(ctx),
     fun loadChats(done: ((Boolean) -> Unit)? = null) {
         syncBusy(1)
         Bg.run({ Api.chats() }) { r -> syncBusy(-1)
-            r.onSuccess { l -> App.chats = ArrayList(l); App.chatsLoaded = true; Cache.saveChats(App.chats); lastSync = System.currentTimeMillis(); sidebar.render(); updateTitle(); done?.invoke(true) }
+            r.onSuccess { l -> App.chats = ArrayList(l); App.chatsLoaded = true; Cache.saveChats(App.chats); lastSync = System.currentTimeMillis(); sidebar.render(); done?.invoke(true) }
              .onFailure { done?.invoke(false) } }
     }
     fun refreshAll() {
@@ -169,11 +168,10 @@ class MainView(private val ctx: Context, private val pf: Platform) : Shell(ctx),
     }
 
     // ================================================================ chats
-    private fun updateTitle() { topTitle.text = App.chat(App.chatId)?.title ?: "" }
     private fun refreshList() { adapter.items = ArrayList(App.messages); adapter.notifyDataSetChanged() }
     private fun setFull(full: Boolean) {
         val was = App.full; App.full = full; fullBanner.visibility = if (full) VISIBLE else GONE; composer.visibility = if (full) GONE else VISIBLE
-        if (full && !was) { fullBanner.alpha = 0f; fullBanner.translationY = ctx.fdp(12f); fullBanner.animate().alpha(1f).translationY(0f).setDuration(350).setInterpolator(Motion.EASE).start() }
+        if (full && !was) Motion.arrive(fullBanner)
         App.chat(App.chatId)?.status = if (full) "full" else "active"
     }
     private fun dropFailed() { val m = Live.msg; if (m != null && Live.error != null) { App.messages.remove(m); Live.clear() } }
@@ -181,16 +179,15 @@ class MainView(private val ctx: Context, private val pf: Platform) : Shell(ctx),
     override fun newChat() {
         if (composer.recording) finishRec(false)
         dropFailed(); removeSupport(); if (App.editing != null) stopEdit()
-        App.chatId = null; App.messages = ArrayList(); clearFile(); refreshList(); setFull(false); sidebar.render(); close(); updateTitle(); restoreDraft(); list.toBottom(); swap()
+        App.chatId = null; App.messages = ArrayList(); clearFile(); refreshList(); setFull(false); sidebar.render(); close(); restoreDraft(); list.toBottom(); Motion.arrive(list)
     }
     override fun open(id: String) { close(); openChat(id) }
-    private fun swap() { list.alpha = 0f; list.animate().alpha(1f).setDuration(260).setInterpolator(Motion.EASE).start() }
     private fun openChat(id: String) {
         if (App.busy) { close(); Toaster.show("Xenon is still replying"); return }
         if (composer.recording) finishRec(false)
         dropFailed(); removeSupport(); if (App.editing != null) stopEdit()
-        App.chatId = id; clearFile(); close(); sidebar.render(); updateTitle(); restoreDraft(); setFull(App.chat(id)?.status == "full")
-        App.messages = arrayListOf(Msg(null, "skel", "")); refreshList(); list.toBottom(); swap()
+        App.chatId = id; clearFile(); close(); sidebar.render(); restoreDraft(); setFull(App.chat(id)?.status == "full")
+        App.messages = arrayListOf(Msg(null, "skel", "")); refreshList(); list.toBottom(); Motion.arrive(list)
         Bg.run({ Cache.messages(id) }) { r ->
             if (App.chatId != id) return@run
             val cached = r.getOrNull()
@@ -211,7 +208,7 @@ class MainView(private val ctx: Context, private val pf: Platform) : Shell(ctx),
             }.onFailure { done(false); if (!hadCache && App.chatId == id) { App.messages = ArrayList(); refreshList() } } }
     }
     override fun renamed(c: Chat, t: String) {
-        Bg.run({ Api.renameChat(c.id, t) }) { r -> if (r.isFailure) Toaster.show("Rename failed") else { c.title = t; Cache.saveChats(App.chats); updateTitle() }; sidebar.render() }
+        Bg.run({ Api.renameChat(c.id, t) }) { r -> if (r.isFailure) Toaster.show("Rename failed") else { c.title = t; Cache.saveChats(App.chats) }; sidebar.render() }
     }
     override fun deleted(c: Chat) {
         Bg.run({ Api.deleteChat(c.id) }) { r ->
@@ -228,7 +225,7 @@ class MainView(private val ctx: Context, private val pf: Platform) : Shell(ctx),
         composer.setSendEnabled(when { App.generating -> true; App.editing != null -> !App.busy && (t.isNotEmpty() || App.editPrefix.isNotEmpty()); else -> !App.busy && (t.isNotEmpty() || f != null) && (f == null || f.ok) })
     }
     private fun setGenerating(v: Boolean) { App.generating = v; App.stopping = false; composer.setGenerating(v); syncSend(); pf.generating(v)
-        caretAnim?.cancel(); if (v) caretAnim = ValueAnimator.ofFloat(0f, 1f).apply { duration = 900; repeatCount = ValueAnimator.INFINITE; addUpdateListener { Caret.phase = it.animatedValue as Float; liveRow()?.tick() }; start() } }
+        caretAnim?.cancel(); caretAnim = if (v) Motion.pulse { lv -> Caret.level = lv; liveRow()?.tick() } else null }
     private fun liveRow(): AssistRow? { val m = Live.msg ?: return null; for (i in 0 until list.childCount) { val c = list.getChildAt(i); if (c is AssistRow && c.message === m) return c }; return null }
 
     // ---- "+" menu, model menu
@@ -247,29 +244,32 @@ class MainView(private val ctx: Context, private val pf: Platform) : Shell(ctx),
     private fun levelOf(m: JSONObject): String? { val l = m.optJSONArray("levels") ?: return null; if (l.length() == 0) return null; val want = Prefs.str("level"); return if ((0 until l.length()).any { l.optString(it) == want }) want else "base" }
     private fun modelLabel(m: JSONObject): String = m.optString("name", "Xenon-Nano") + if (levelOf(m) == "high") " · High" else ""
     private fun syncSpace() { val s = currentModel().optString("space"); App.spaceBase = if (s.isNotEmpty()) s else null }
+    private fun setModelName(n: String) { modelName.text = n }
+    /** the picker is filled while held and while its menu is open; it clears over 120ms (Change) */
+    private fun modelOpen(open: Boolean) { modelBtn.isSelected = open }
     private fun renderModels() {
         Prefs.str("models")?.let { try { val j = JSONArray(it); if (j.length() > 0) modelList = j } catch (_: Throwable) {} }
-        composer.setModelName(modelLabel(currentModel())); syncSpace()
+        setModelName(modelLabel(currentModel())); syncSpace()
     }
     private fun fetchModels() {
         Bg.run({ val r = Http.call("GET", "${Cfg.SITE}/models.json", mapOf("Cache-Control" to "no-cache")); if (r.code != 200) null else JSONObject(r.body) }) { res ->
             val j = res.getOrNull() ?: return@run; val a = j.optJSONArray("models") ?: return@run
             val ok = JSONArray(); for (i in 0 until Math.min(8, a.length())) { val m = a.optJSONObject(i) ?: continue; if (m.optString("id").length in 1..39 && m.optString("name").length in 1..23) ok.put(m) }
-            if (ok.length() == 0) return@run; modelList = ok; Prefs.set("models", ok.toString()); Prefs.set("modelDefault", j.optString("default")); composer.setModelName(modelLabel(currentModel())); syncSpace()
+            if (ok.length() == 0) return@run; modelList = ok; Prefs.set("models", ok.toString()); Prefs.set("modelDefault", j.optString("default")); setModelName(modelLabel(currentModel())); syncSpace()
         }
     }
     private fun fetchWebAvail() { Bg.run({ Api.models() }) { r -> r.onSuccess { a -> val any = (0 until a.length()).any { a.getJSONObject(it).optBoolean("search") }; App.webAvail = any; Prefs.set("webAvail", any) } } }
     private fun levelName(l: String) = if (l == "base") "Medium" else l.replaceFirstChar { it.uppercase() }
     private fun effortMenu() {
         val cm = currentModel(); val lv = cm.optJSONArray("levels") ?: return
-        val items = (0 until lv.length()).map { lv.optString(it) }.map { l -> MenuItem(levelName(l), kind = "check", on = levelOf(cm) == l) { Prefs.set("level", l); composer.setModelName(modelLabel(cm)) } }
-        composer.modelOpen(true); Pop.show(composer.modelBtn, items, above = true, minDp = 170, onClose = { composer.modelOpen(false) })
+        val items = (0 until lv.length()).map { lv.optString(it) }.map { l -> MenuItem(levelName(l), kind = "check", on = levelOf(cm) == l) { Prefs.set("level", l); setModelName(modelLabel(cm)) } }
+        modelOpen(true); Pop.show(modelBtn, items, above = false, minDp = 190, gapDp = 6f, center = true, onClose = { modelOpen(false) })
     }
     private fun modelMenu() {
-        val cur = currentModel().optString("id"); val items = (0 until modelList.length()).map { modelList.getJSONObject(it) }.map { m -> MenuItem(m.optString("name"), kind = "check", on = m.optString("id") == cur) { Prefs.set("model", m.optString("id")); composer.setModelName(modelLabel(m)); syncSpace() } }.toMutableList()
+        val cur = currentModel().optString("id"); val items = (0 until modelList.length()).map { modelList.getJSONObject(it) }.map { m -> MenuItem(m.optString("name"), kind = "check", on = m.optString("id") == cur) { Prefs.set("model", m.optString("id")); setModelName(modelLabel(m)); syncSpace() } }.toMutableList()
         val cm = currentModel(); val lv = cm.optJSONArray("levels")
         if (lv != null && lv.length() > 0) items.add(MenuItem("Effort", sub = levelName(levelOf(cm) ?: "base"), kind = "normal") { effortMenu() })
-        composer.modelOpen(true); Pop.show(composer.modelBtn, items, above = true, minDp = 170, onClose = { composer.modelOpen(false) })
+        modelOpen(true); Pop.show(modelBtn, items, above = false, minDp = 190, gapDp = 6f, center = true, onClose = { modelOpen(false) })
     }
 
     // ---- files
@@ -330,7 +330,7 @@ class MainView(private val ctx: Context, private val pf: Platform) : Shell(ctx),
         val title = Fmt.shortTitle(text.ifEmpty { f?.name ?: "New chat" }); val model = currentModel().optString("id", "xenon-lite"); val hadChat = App.chatId
         stream(false, {
             var cid = hadChat
-            if (cid == null) { val c = Api.newChat(title, "xenon-lite"); cid = c.id; Bg.ui { App.chats.add(0, c); App.chatId = c.id; sidebar.render(); updateTitle() } }
+            if (cid == null) { val c = Api.newChat(title, "xenon-lite"); cid = c.id; Bg.ui { App.chats.add(0, c); App.chatId = c.id; sidebar.render() } }
             val saved = Api.addUserMessage(cid, content); Bg.ui { tmp.id = saved.id; refreshList() }; cid
         }) { _ -> App.messages.remove(tmp); refreshList(); composer.setText(text); Toaster.show("Couldn't send. Check your connection.") }
     }
@@ -418,7 +418,7 @@ class MainView(private val ctx: Context, private val pf: Platform) : Shell(ctx),
         val fm = Fmt.FILE_RE.find(prefix); val titleSrc = text.ifEmpty { fm?.groupValues?.get(1) ?: "New chat" }; val cid = App.chatId!!
         stream(true, {
             Api.editMessage(m.id!!, content)
-            if (i == 0) { val t = Fmt.shortTitle(titleSrc); try { Api.renameChat(cid, t); Bg.ui { App.chat(cid)?.title = t; sidebar.render(); Cache.saveChats(App.chats); updateTitle() } } catch (_: Throwable) {} }
+            if (i == 0) { val t = Fmt.shortTitle(titleSrc); try { Api.renameChat(cid, t); Bg.ui { App.chat(cid)?.title = t; sidebar.render(); Cache.saveChats(App.chats) } } catch (_: Throwable) {} }
             Api.deleteAfter(cid, m.id!!); cid
         }) { _ -> Toaster.show("Edit failed"); openChat(cid) }
     }
@@ -441,21 +441,21 @@ class MainView(private val ctx: Context, private val pf: Platform) : Shell(ctx),
 
     // ================================================================ sidebar: profile + settings
     override fun settings() {
-        close(); Dialogs.settings(pf.version(), { pf.updateState() }, { pf.checkUpdate() }, { pf.installUpdate() }, { pf.openUrl(Cfg.KOFI) })
+        close(); Dialogs.settings(pf.version(), { pf.updateState() }, { pf.checkUpdate() }, { pf.installUpdate() }, { v -> pf.appearance(v) })
     }
     fun onUpdateState(j: JSONObject) { sidebar.dot.visibility = if (j.optString("state") == "available") VISIBLE else GONE; Settings.listener?.invoke(j) }
     override fun profile() {
         close(); val s = Sheet(420); s.title("Profile")
         val pfp = FrameLayout(ctx); val av = AvatarView(ctx); av.set(avatarBmp, App.name); val big = ctx.px(112f)
-        pfp.addView(av, FrameLayout.LayoutParams(MATCH, MATCH)); val spin = object : View(ctx) { private val p = Paint(Paint.ANTI_ALIAS_FLAG).apply { style = Paint.Style.STROKE; color = Pal.TEXT; strokeWidth = ctx.fdp(2f) }; private var a: ValueAnimator? = null; private var d = 0f
-            override fun onAttachedToWindow() { super.onAttachedToWindow(); a = ValueAnimator.ofFloat(0f, 360f).apply { duration = 800; repeatCount = ValueAnimator.INFINITE; interpolator = android.view.animation.LinearInterpolator(); addUpdateListener { d = it.animatedValue as Float; invalidate() }; start() } }
-            override fun onDetachedFromWindow() { a?.cancel(); super.onDetachedFromWindow() }
-            override fun onDraw(c: Canvas) { c.drawArc(ctx.fdp(1f), ctx.fdp(1f), width - ctx.fdp(1f), height - ctx.fdp(1f), d - 90f, 90f, false, p) } }
+        pfp.addView(av, FrameLayout.LayoutParams(MATCH, MATCH)); val spin = object : View(ctx) { private val p = Paint(Paint.ANTI_ALIAS_FLAG).apply { style = Paint.Style.STROKE; color = Pal.TEXT; strokeWidth = ctx.fdp(2f) }; private var a: ValueAnimator? = null      // uploading: a ring that waits (pulses), like the website
+            override fun onVisibilityAggregated(isVisible: Boolean) { super.onVisibilityAggregated(isVisible); a?.cancel(); a = if (isVisible) Motion.pulse { alpha = it } else null }
+            override fun onDetachedFromWindow() { a?.cancel(); a = null; super.onDetachedFromWindow() }
+            override fun onDraw(c: Canvas) { c.drawCircle(width / 2f, height / 2f, width / 2f - ctx.fdp(1f), p) } }
         spin.visibility = GONE; pfp.addView(spin, FrameLayout.LayoutParams(MATCH, MATCH))
         val cam = FrameLayout(ctx).apply { background = box(Pal.TEXT, 999f, ctx, Pal.RAISE, 3f) }; cam.addView(Ico(ctx, "camera", 16, 2f, Pal.INK), FrameLayout.LayoutParams(ctx.px(16f), ctx.px(16f), Gravity.CENTER))
         pfp.addView(cam, FrameLayout.LayoutParams(ctx.px(34f), ctx.px(34f), Gravity.BOTTOM or Gravity.END).apply { rightMargin = ctx.px(2f); bottomMargin = ctx.px(2f) })
         val holder = FrameLayout(ctx); holder.addView(pfp, FrameLayout.LayoutParams(big, big, Gravity.CENTER_HORIZONTAL))
-        pfp.isClickable = true; pfp.pressFx(56f, 0.97f)
+        pfp.isClickable = true; pfp.pressFx()
         val setBusy = { b: Boolean -> spin.visibility = if (b) VISIBLE else GONE }
         pfp.setOnClickListener {
             if (App.avatarPath == null) pickAvatar(s, av, setBusy)
@@ -472,14 +472,14 @@ class MainView(private val ctx: Context, private val pf: Platform) : Shell(ctx),
         }
         val list = LinearLayout(ctx).apply { orientation = LinearLayout.VERTICAL }
         list.addView(View(ctx).apply { setBackgroundColor(Pal.LINE) }, lp(MATCH, ctx.px(1f))); list.addView(View(ctx), lp(MATCH, ctx.px(8f)))
-        fun item(icon: String, label: String, color: Int, tap: () -> Unit) = LinearLayout(ctx).apply { orientation = LinearLayout.HORIZONTAL; gravity = Gravity.CENTER_VERTICAL; setPadding(ctx.px(16f), ctx.px(13f), ctx.px(16f), ctx.px(13f)); isClickable = true; pressFx(12f, 0.98f)
+        fun item(icon: String, label: String, color: Int, tap: () -> Unit) = LinearLayout(ctx).apply { orientation = LinearLayout.HORIZONTAL; gravity = Gravity.CENTER_VERTICAL; setPadding(ctx.px(16f), ctx.px(13f), ctx.px(16f), ctx.px(13f)); isClickable = true; pressFx()
             addView(Ico(ctx, icon, 20, 1.8f, color), LinearLayout.LayoutParams(ctx.px(20f), ctx.px(20f)).apply { rightMargin = ctx.px(12f) }); addView(text(ctx, label, 15f, color)); setOnClickListener { tap() } }
         fun bleed() = lp(MATCH, WRAP).apply { leftMargin = -ctx.px(10f); rightMargin = -ctx.px(10f) }
         list.addView(item("link", "Privacy policy", Pal.MUTED) { pf.openUrl("${Cfg.SITE}/#privacy") }, bleed())
         list.addView(item("out", "Sign out", Pal.MUTED) { s.close { signOut() } }, bleed())
         list.addView(item("trash", "Delete account", Pal.DANGER) { s.close { deleteAccount() } }, bleed())
         s.add(list, 4f)
-        s.show(); s.rise()
+        s.show()
     }
     private fun pickAvatar(sheet: Sheet, av: AvatarView, busy: (Boolean) -> Unit) {
         pf.pickImage { uri ->
@@ -516,6 +516,8 @@ class MainView(private val ctx: Context, private val pf: Platform) : Shell(ctx),
     }
 
     /** back button: close what is open on this screen. Returns true if it did. */
+    /** nothing in progress that a rebuild (new light/dark colours) would lose */
+    fun quiet() = !composer.recording && App.editing == null && rec == null
     fun handleBack(): Boolean {
         if (composer.recording) { finishRec(false); return true }
         if (App.editing != null) { stopEdit(); return true }

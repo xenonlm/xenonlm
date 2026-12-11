@@ -101,11 +101,10 @@ class CaretSpan : ReplacementSpan() {
     override fun getSize(paint: Paint, text: CharSequence?, start: Int, end: Int, fm: Paint.FontMetricsInt?): Int = (12f * Host.act.resources.displayMetrics.density).toInt()     // 4px margin + 8px dot
     override fun draw(c: Canvas, text: CharSequence?, start: Int, end: Int, x: Float, top: Int, y: Int, bottom: Int, paint: Paint) {
         val d = Host.act.resources.displayMetrics.density; val p = Paint(Paint.ANTI_ALIAS_FLAG); p.color = Pal.TEXT
-        var k = 1f - Math.abs(Caret.phase * 2f - 1f); k = k * k * (3f - 2f * k)                      // ease-in-out, 50% = quarter opacity and .7 scale
-        p.alpha = (255 * (1f - 0.75f * k)).toInt(); c.drawCircle(x + 8f * d, y - paint.textSize * 0.265f, 4f * d * (1f - 0.3f * k), p)
+        p.alpha = (255 * Caret.level).toInt(); c.drawCircle(x + 8f * d, y - paint.textSize * 0.265f, 4f * d, p)          // Wait: the dot pulses, it never changes size
     }
 }
-object Caret { var phase = 0f }
+object Caret { var level = 1f }
 
 object Fmt {
     val FILE_RE = Regex("^\\[File: ([^\\]\\n]{1,200})]\\n([\\s\\S]*?)\\n\\[End of file](?:\\n\\n)?")

@@ -3,7 +3,8 @@
 <head>
   <meta charset="utf-8">
   <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover, interactive-widget=resizes-content">
-  <meta name="theme-color" content="#000000">
+  <meta name="theme-color" content="#ffffff">
+  <script src="/theme.js?v=%%V%%"></script>
   <title>XenonLM</title>
   <meta name="description" content="XenonLM: a small language model you can talk to.">
   <link rel="canonical" href="https://xenonlm.com/app">
@@ -14,7 +15,7 @@
   <meta name="mobile-web-app-capable" content="yes">
   <meta name="apple-mobile-web-app-capable" content="yes">
   <meta name="apple-mobile-web-app-title" content="XenonLM">
-  <meta name="apple-mobile-web-app-status-bar-style" content="black">
+  <meta name="apple-mobile-web-app-status-bar-style" content="default">
   <link rel="manifest" href="/manifest.webmanifest?v=%%V%%">
   <link rel="preconnect" href="%%SUPABASE_URL%%" crossorigin>
   <link rel="preconnect" href="https://haythamuwu-nano.hf.space" crossorigin>
@@ -73,8 +74,7 @@
   <div id="app" class="app" hidden>
     <aside id="sidebar" class="sidebar" aria-label="Chats">
       <div class="side-head">
-        <span class="wordmark small">XenonLM</span>
-        <button class="icon-btn" id="new-chat" aria-label="New chat" title="New chat"><svg><use href="#i-compose"/></svg></button>
+        <button class="new-chat" id="new-chat" type="button"><svg><use href="#i-compose"/></svg>New chat</button>
       </div>
       <nav id="chat-list" class="chat-list"></nav>
       <div class="side-foot">
@@ -91,6 +91,10 @@
       <header class="topbar">
         <button class="icon-btn" id="open-side" aria-label="Open chats"><svg><use href="#i-menu"/></svg></button>
         <span class="top-title" id="top-title"></span>
+        <div class="model-wrap">
+          <button type="button" class="model-btn" id="model-btn" aria-label="Model" aria-haspopup="menu" aria-expanded="false"><span id="model-name">Xenon-Nano</span><svg><use href="#i-chev"/></svg></button>
+          <div class="menu model-menu" id="model-menu" role="menu" hidden></div>
+        </div>
         <button class="icon-btn" id="top-new" aria-label="New chat"><svg><use href="#i-compose"/></svg></button>
       </header>
 
@@ -121,10 +125,6 @@
               </div>
             </div>
             <input id="file" type="file" hidden accept=".txt,.md,.markdown,.csv,.tsv,.json,.jsonl,.xml,.html,.htm,.log,.yaml,.yml,.ini,.toml,.srt,.vtt,.pdf,.mp3,.wav,.m4a,.aac,.ogg,.oga,.opus,.flac,.weba,text/plain,text/markdown,text/csv,application/pdf,application/json,audio/*">
-            <div class="model-wrap">
-              <button type="button" class="model-btn" id="model-btn" aria-label="Model" aria-haspopup="menu" aria-expanded="false"><span id="model-name">Xenon-Nano</span></button>
-              <div class="menu model-menu" id="model-menu" role="menu" hidden></div>
-            </div>
             <span class="grow"></span>
             <button type="button" class="tool-btn mic" id="mic" aria-label="Dictate" title="Dictate"><svg><use href="#i-mic"/></svg></button>
             <button class="send" id="send" type="submit" aria-label="Send" disabled><svg><use href="#i-up"/></svg></button>
@@ -150,6 +150,12 @@
   <dialog id="settings-dlg" class="sheet">
     <div class="sheet-body">
       <div class="sheet-head"><h2>Settings</h2><button class="icon-btn" data-close aria-label="Close"><svg><use href="#i-x"/></svg></button></div>
+      <h3 class="set-h" id="theme-h">Appearance</h3>
+      <div class="seg" id="set-theme" role="group" aria-labelledby="theme-h">
+        <button type="button" data-pick="light" aria-pressed="true">Light</button>
+        <button type="button" data-pick="dark" aria-pressed="false">Dark</button>
+        <button type="button" data-pick="device" aria-pressed="false">Device</button>
+      </div>
       <div id="set-app" hidden>
         <h3 class="set-h">App</h3>
         <div class="set-row"><span>Version</span><b id="set-ver"></b></div>
@@ -158,8 +164,6 @@
         <h3 class="set-h">Notifications</h3>
         <button type="button" class="menu-item" id="set-notif" role="switch" aria-checked="true"><span>Reply notifications<small>Get a ping when Xenon finishes and you are not in that chat</small></span><i class="switch"></i></button>
       </div>
-      <h3 class="set-h">Support</h3>
-      <a class="menu-item" href="https://ko-fi.com/haytham_idk" target="_blank" rel="noopener"><span>Support Xenon<small>A one-person project on free compute. Any support helps it grow.</small></span></a>
     </div>
   </dialog>
 

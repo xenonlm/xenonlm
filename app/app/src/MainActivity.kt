@@ -5,7 +5,7 @@ import android.app.Activity
 import android.content.ActivityNotFoundException
 import android.content.Intent
 import android.content.pm.PackageManager
-import android.graphics.Color
+import android.content.res.Configuration
 import android.graphics.drawable.GradientDrawable
 import android.net.Uri
 import android.os.Build
@@ -34,17 +34,23 @@ class MainActivity : Activity(), Platform {
     private var generating = false
     private var inForeground = false
     private var pendingChat: String? = null
+    private var themePending = false
+    private var pickedAt = 0L                 // when Appearance was last picked: a colour change that follows within 3 s belongs to that pick
+    private var reopenSettings = false
     private var fileCb: ((File?) -> Unit)? = null
     private var imageCb: ((Uri?) -> Unit)? = null
     private val prefs by lazy { getSharedPreferences("xenon", MODE_PRIVATE) }
 
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
+        Pal.init(this)
         installCrashCatcher()
         val earlier = readCrash()
         if (earlier != null) { showCrash(earlier); return }          // last time the app stopped on an error: show it instead of closing silently
-        try { setup() } catch (t: Throwable) { val text = stackText(t); saveCrash(text); showCrash(text) }
+        try { setup() } catch (t: Throwable) { val text = stackText(t); saveCrash(text); showCrash(text); return }
+        if (savedInstanceState?.getBoolean("settings") == true) main?.let { m -> root.post { m.settings() } }      // rebuilt for a picked Appearance: Settings comes back, now in the new colours
     }
+    override fun onSaveInstanceState(out: Bundle) { super.onSaveInstanceState(out); if (reopenSettings) out.putBoolean("settings", true) }
 
     // ------------------------------------------------------------------ if something goes wrong, show what instead of closing
     private fun crashFile() = File(filesDir, "last_crash.txt")
@@ -59,15 +65,15 @@ class MainActivity : Activity(), Platform {
         Thread.setDefaultUncaughtExceptionHandler { th, e -> try { saveCrash(stackText(e)) } catch (x: Throwable) { }; previous?.uncaughtException(th, e) }
     }
     private fun showCrash(text: String) {
-        val box = LinearLayout(this); box.orientation = LinearLayout.VERTICAL; box.setBackgroundColor(Color.BLACK); box.setPadding(dp(20), dp(48), dp(20), dp(20))
-        val title = TextView(this); title.text = "XenonLM hit a problem"; title.setTextColor(Color.parseColor("#F4F4F5")); title.textSize = 22f
-        val sub = TextView(this); sub.text = "Please send a screenshot of this to the developer."; sub.setTextColor(Color.parseColor("#8B8B93")); sub.textSize = 14f; sub.setPadding(0, dp(6), 0, dp(14))
-        val body = TextView(this); body.text = text; body.setTextColor(Color.parseColor("#C9C9CF")); body.textSize = 10.5f; body.typeface = android.graphics.Typeface.MONOSPACE; body.setTextIsSelectable(true)
+        val box = LinearLayout(this); box.orientation = LinearLayout.VERTICAL; box.setBackgroundColor(Pal.BG); box.setPadding(dp(20), dp(48), dp(20), dp(20))
+        val title = TextView(this); title.text = "XenonLM hit a problem"; title.setTextColor(Pal.TEXT); title.textSize = 22f
+        val sub = TextView(this); sub.text = "Please send a screenshot of this to the developer."; sub.setTextColor(Pal.MUTED); sub.textSize = 14f; sub.setPadding(0, dp(6), 0, dp(14))
+        val body = TextView(this); body.text = text; body.setTextColor(Pal.TEXT); body.textSize = 10.5f; body.typeface = android.graphics.Typeface.MONOSPACE; body.setTextIsSelectable(true)
         val scroll = android.widget.ScrollView(this); scroll.addView(body)
         val row = LinearLayout(this); row.orientation = LinearLayout.HORIZONTAL; row.gravity = Gravity.CENTER; row.setPadding(0, dp(14), 0, 0)
         fun pill(label: String, light: Boolean, action: () -> Unit): Button {
-            val b = Button(this); b.text = label; b.isAllCaps = false; b.stateListAnimator = null; b.setTextColor(if (light) Color.BLACK else Color.parseColor("#F4F4F5"))
-            val d = GradientDrawable(); d.setColor(if (light) Color.parseColor("#F4F4F5") else Color.parseColor("#1C1C1F")); d.cornerRadius = dp(100).toFloat(); b.background = d; b.setPadding(dp(24), 0, dp(24), 0); b.setOnClickListener { action() }; return b
+            val b = Button(this); b.text = label; b.isAllCaps = false; b.stateListAnimator = null; b.setTextColor(if (light) Pal.INK else Pal.TEXT)
+            val d = GradientDrawable(); d.setColor(if (light) Pal.TEXT else Pal.S2); d.cornerRadius = dp(12).toFloat(); b.background = d; b.setPadding(dp(24), 0, dp(24), 0); b.setOnClickListener { action() }; return b
         }
         row.addView(pill("Copy", false) { (getSystemService(CLIPBOARD_SERVICE) as android.content.ClipboardManager).setPrimaryClip(android.content.ClipData.newPlainText("XenonLM error", text)) }, LinearLayout.LayoutParams(0, dp(48), 1f).also { it.setMargins(dp(4), 0, dp(4), 0) })
         row.addView(pill("Try again", true) { try { crashFile().delete() } catch (e: Throwable) { }; recreate() }, LinearLayout.LayoutParams(0, dp(48), 1f).also { it.setMargins(dp(4), 0, dp(4), 0) })
@@ -80,7 +86,9 @@ class MainActivity : Activity(), Platform {
     private fun setup() {
         edgeToEdgeWindow(); Notifier.ensureChannels(this)
         Prefs.init(this); Cache.init(this); Session.init(this)
-        root = FrameLayout(this); root.setBackgroundColor(Color.BLACK)
+        Back.clear(); Insets.listeners.clear(); Settings.listener = null           // a rebuild for a new light/dark setting starts clean
+        Back.idle = { if (themePending) root.post { retheme() } }                   // a waiting colour change applies as soon as the last panel closes
+        root = FrameLayout(this); root.setBackgroundColor(Pal.BG)
         holder = FrameLayout(this); root.addView(holder, FrameLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.MATCH_PARENT))
         Host.act = this; Host.root = root
         root.setOnApplyWindowInsetsListener { _, insets ->
@@ -95,20 +103,19 @@ class MainActivity : Activity(), Platform {
             } catch (t: Throwable) { }
             if (Build.VERSION.SDK_INT >= 30) WindowInsets.CONSUMED else insets
         }
-        setContentView(root); lightIconsOnDark()
+        setContentView(root); barIcons()
         updater = Updater(this) { j -> runOnUiThread { updState = j; main?.onUpdateState(j) } }
-        if (Session.signedIn) showMain(false) else showAuth()
+        if (Session.signedIn) showMain() else showAuth()
         handleIntent(intent)
         root.postDelayed({ try { updater.check() } catch (_: Throwable) {} }, 4000)         // look for a new version once per launch
     }
 
-    private fun swapTo(v: View, fade: Boolean) {
-        holder.removeAllViews(); holder.addView(v, FrameLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.MATCH_PARENT))
-        if (fade) { v.alpha = 0f; v.animate().alpha(1f).setDuration(400).setInterpolator(Motion.EASE).start() }
+    private fun swapTo(v: View) {
+        holder.removeAllViews(); holder.addView(v, FrameLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.MATCH_PARENT)); Motion.arrive(v)       // a screen Arrives
     }
-    private fun showAuth() { main = null; swapTo(AuthScreen(this, this) { showMain(true) }, true) }
-    private fun showMain(fade: Boolean) {
-        val v = MainView(this, this); main = v; swapTo(v, fade); v.start()
+    private fun showAuth() { main = null; swapTo(AuthScreen(this, this) { showMain() }) }
+    private fun showMain() {
+        val v = MainView(this, this); main = v; swapTo(v); v.start()
         pendingChat?.let { id -> pendingChat = null; v.openChatFromNotification(id) }
     }
     override fun signedOut() {
@@ -130,7 +137,26 @@ class MainActivity : Activity(), Platform {
         try { startActivity(Intent(Intent.ACTION_VIEW, u)) } catch (e: ActivityNotFoundException) { }
     }
     override fun generating(on: Boolean) { onGeneratingChanged(on) }
-    private fun onGeneratingChanged(on: Boolean) { generating = on; if (on) askNotifPermission(false) else stopReplyService() }
+    private fun onGeneratingChanged(on: Boolean) { generating = on; if (on) askNotifPermission(false) else { stopReplyService(); if (themePending) root.post { retheme() } } }
+
+    /** the colours should change (Appearance picked, or the phone switched light/dark on Device): rebuild the screens, but never mid-reply, mid-recording, mid-edit or over an open panel (then it waits for the next quiet moment) */
+    override fun onConfigurationChanged(c: Configuration) {
+        super.onConfigurationChanged(c)
+        if (!::root.isInitialized) return
+        themePending = Pal.want(this) != Pal.dark
+        if (themePending && inForeground) retheme(android.os.SystemClock.uptimeMillis() - pickedAt < 3000)
+    }
+    /** picked: the person chose it in Settings, so the open Settings panel is no reason to wait (it comes back in the new colours) */
+    private fun retheme(picked: Boolean = false) {
+        if (!themePending || isFinishing) return
+        if (generating || App.busy || main?.quiet() == false || (!picked && !Back.empty())) { if (picked) Toaster.show(if (generating) "Switches when this reply finishes" else "Switches when you're done here"); return }
+        themePending = false; reopenSettings = picked && Settings.listener != null; recreate()
+    }
+    override fun appearance(v: String) {
+        pickedAt = android.os.SystemClock.uptimeMillis()
+        Pal.choose(this, v); themePending = Pal.want(this) != Pal.dark                    // on Device (Android 12+) the phone's answer arrives a moment later, through onConfigurationChanged
+        if (themePending) retheme(true)
+    }
     override fun notifyReply(chatId: String, title: String, text: String, inChat: Boolean) {
         if (!notifOn()) return; if (inForeground && inChat) return; if (!Notifier.canPost(this)) return
         Notifier.replyDone(this, chatId, title.take(80), text.take(300))
@@ -178,8 +204,9 @@ class MainActivity : Activity(), Platform {
         if (main?.handleBack() == true) return
         @Suppress("DEPRECATION") super.onBackPressed()
     }
+    override fun onDestroy() { if (isFinishing) Back.idle = null; super.onDestroy() }
     override fun onPause() { inForeground = false; main?.onPause(); if (generating) startReplyService(); super.onPause() }
-    override fun onResume() { super.onResume(); if (!::root.isInitialized) return; inForeground = true; stopReplyService(); main?.onResume() }
+    override fun onResume() { super.onResume(); if (!::root.isInitialized) return; inForeground = true; stopReplyService(); main?.onResume(); if (themePending) root.post { retheme() } }
 
     companion object { private const val REQ_FILE = 11; private const val REQ_IMG = 12; private const val REQ_NOTIF = 9 }
 }

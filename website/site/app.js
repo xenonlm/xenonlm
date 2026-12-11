@@ -136,7 +136,7 @@ const SPRITE = {}; document.querySelectorAll("svg.sprite symbol").forEach((y) =>
 const icon = (id) => (SPRITE[id] ? `<svg viewBox="0 0 24 24">${SPRITE[id]}</svg>` : `<svg><use href="#i-${id}"/></svg>`);
 function monogram(name) {
   const ch = esc(([...(name || "").trim()][0] || "?").toUpperCase());
-  return "data:image/svg+xml," + encodeURIComponent(`<svg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 80 80'><defs><linearGradient id='g' x1='0' y1='0' x2='1' y2='1'><stop offset='0' stop-color='#3a3a40'/><stop offset='1' stop-color='#18181b'/></linearGradient></defs><rect width='80' height='80' fill='url(#g)'/><text x='40' y='41' text-anchor='middle' dominant-baseline='central' font-family='system-ui,-apple-system,Segoe UI,Roboto,sans-serif' font-size='34' font-weight='600' fill='#f4f4f5'>${ch}</text></svg>`);
+  return "data:image/svg+xml," + encodeURIComponent(`<svg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 80 80'><rect width='80' height='80' fill='#71717a'/><text x='40' y='41' text-anchor='middle' dominant-baseline='central' font-family='system-ui,-apple-system,Segoe UI,Roboto,sans-serif' font-size='34' font-weight='600' fill='#ffffff'>${ch}</text></svg>`);
 }
 const avatarUrl = (p) => (p ? sb.storage.from("avatars").getPublicUrl(p).data.publicUrl : monogram(state.profile?.display_name));
 async function token() { const { data } = await sb.auth.getSession(); return data.session?.access_token; }
@@ -144,7 +144,7 @@ function actBtn(name, label, fn) { const b = document.createElement("button"); b
 function closeMenus() { $("row-menu").hidden = true; $("plus-menu").hidden = true; $("model-menu").hidden = true; $("model-btn").setAttribute("aria-expanded", "false"); $("plus").setAttribute("aria-expanded", "false"); document.querySelectorAll(".more[aria-expanded=true]").forEach((b) => b.setAttribute("aria-expanded", "false")); }
 document.addEventListener("click", (e) => { if (!e.target.closest(".menu, .more, .plus-wrap, .model-wrap")) closeMenus(); if (!e.target.closest("#pfp-menu, #pfp-pick")) $("pfp-menu").hidden = true; });
 document.addEventListener("keydown", (e) => { if (e.key === "Escape") { closeMenus(); closeSide(); } });
-function closeDlg(d) { if (!d.open || d.classList.contains("closing")) return; d.classList.add("closing"); setTimeout(() => { d.classList.remove("closing"); d.close(); }, 170); }
+function closeDlg(d) { if (d.open) d.close(); }
 document.querySelectorAll("[data-close]").forEach((b) => (b.onclick = () => closeDlg(b.closest("dialog"))));
 document.querySelectorAll("dialog").forEach((d) => { d.addEventListener("click", (e) => { if (e.target === d) closeDlg(d); }); d.addEventListener("cancel", (e) => { e.preventDefault(); closeDlg(d); }); });
 
@@ -665,7 +665,7 @@ function maybeSupport(box, chatId) {
     const d = document.createElement("div"); d.className = "support-note enter";
     d.innerHTML = `<p>Xenon is a one-person project running on free compute. Any support helps it grow.</p><div class="support-row"><a class="btn small primary" href="${SUPPORT_URL}" target="_blank" rel="noopener">Support Xenon</a><button type="button" class="text-btn" data-no>Not now</button></div>`;
     d.querySelector("a").onclick = () => store("xenon.support", "off");
-    d.querySelector("[data-no]").onclick = () => { store("xenon.support", "off"); d.classList.add("out"); setTimeout(() => d.remove(), 220); };
+    d.querySelector("[data-no]").onclick = () => { store("xenon.support", "off"); d.remove(); };
     box.appendChild(d); if (box.scrollHeight - box.scrollTop - box.clientHeight < 400) requestAnimationFrame(() => { box.scrollTop = box.scrollHeight; });
   } catch {}
 }
@@ -827,13 +827,16 @@ function paintUpdate() {
 window.__xenonUpdateState = (st) => { upd = st; paintUpdate(); };
 $("open-settings").onclick = () => {
   closeSide();
-  $("set-app").hidden = !NA;
+  $("set-app").hidden = !NA; paintTheme();
   if (NA) {
     try { const i = JSON.parse(NA.info()); $("set-ver").textContent = i.versionName; $("set-notif").setAttribute("aria-checked", String(!!i.notifications)); } catch {}
     paintUpdate(); if (upd.state === "idle") NA.checkUpdate();
   }
   $("settings-dlg").showModal();
 };
+// Appearance: Light (default), Dark or Device; theme.js applies it before the page paints and keeps other open tabs in step
+const paintTheme = () => { const cur = window.xenonTheme?.() || "light"; for (const b of $("set-theme").children) b.setAttribute("aria-pressed", String(b.dataset.pick === cur)); };
+$("set-theme").onclick = (e) => { const b = e.target.closest("[data-pick]"); if (!b || !window.xenonTheme) return; window.xenonTheme(b.dataset.pick); paintTheme(); };
 $("upd-btn").onclick = () => { if (!NA) return; if (upd.state === "available") NA.installUpdate(); else NA.checkUpdate(); };
 $("set-notif").onclick = () => { if (!NA) return; const on = $("set-notif").getAttribute("aria-checked") !== "true"; $("set-notif").setAttribute("aria-checked", String(on)); NA.setNotifications(on); };
 if (NA) setTimeout(() => { if (!updAsked) { updAsked = true; try { NA.checkUpdate(); } catch {} } }, 4000);        // look for a new version once per launch

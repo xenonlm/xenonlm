@@ -1,7 +1,5 @@
 package com.xenonlm.app
 
-import android.animation.Animator
-import android.animation.AnimatorListenerAdapter
 import android.animation.ValueAnimator
 import android.app.Activity
 import android.content.Context
@@ -27,11 +25,33 @@ import android.widget.FrameLayout
 import android.widget.LinearLayout
 import android.widget.TextView
 
-// ------------------------------------------------------------------ the website's motion curves
+// ------------------------------------------------------------------ motion: one language, the same as the website (style.css)
+//   Change 120ms  a control changing state (press, switch, chevron, focus border). A press dims to 60% at once and recovers over 120ms. Never scale or bounce.
+//   Arrive 180ms  anything that appears (menus, dialogs, toasts, banners, composer strips, new messages, a chat's content, a screen): fade in + rise 4dp.
+//   Leave         anything that goes away is gone at once.
+//   Move   240ms  only the panels you drag (sidebar, file picker sheet): they slide from their edge both ways; the scrim follows.
+//   Wait   1.2s   anything busy (dots, caret, placeholders, sync bar, photo upload) pulses alpha 1 > .35 > 1. Nothing spins or sweeps.
+//   One curve for all of it. The phone's "remove animations" setting scales every animator here to nothing.
 object Motion {
-    val EASE = PathInterpolator(0.22f, 0.9f, 0.25f, 1f)
-    val SPRING = PathInterpolator(0.34f, 1.4f, 0.64f, 1f)
-    val SOFT = PathInterpolator(0.4f, 0f, 0.2f, 1f)
+    val CURVE = PathInterpolator(0.2f, 0f, 0f, 1f)
+    const val CHANGE = 120L; const val ARRIVE = 180L; const val MOVE = 240L; const val WAIT = 1200L
+    fun arrive(v: View) { v.animate().cancel(); v.alpha = 0f; v.translationY = v.context.fdp(4f); v.animate().alpha(1f).translationY(0f).setDuration(ARRIVE).setInterpolator(CURVE).setListener(null).start() }
+    /** a backdrop arriving with its panel: fade only */
+    fun fadeIn(v: View) { v.animate().cancel(); v.alpha = 0f; v.animate().alpha(1f).setDuration(ARRIVE).setInterpolator(CURVE).setListener(null).start() }
+    /** Wait, eased like the website's keyframe: t in 0..1 -> 1 at the ends, .35 in the middle */
+    fun level(t: Float): Float = 1f - 0.65f * ((1f - Math.cos(t * 2.0 * Math.PI).toFloat()) / 2f)
+    /** a running Wait pulse; whoever starts it cancels it when its view leaves the screen */
+    fun pulse(update: (Float) -> Unit): ValueAnimator = ValueAnimator.ofFloat(0f, 1f).apply { duration = WAIT; repeatCount = ValueAnimator.INFINITE; interpolator = LinearInterpolator(); addUpdateListener { update(level(it.animatedValue as Float)) }; start() }
+}
+
+/** Wait on any view: its alpha pulses while it is attached */
+fun View.pulse() {
+    var a: ValueAnimator? = null
+    addOnAttachStateChangeListener(object : View.OnAttachStateChangeListener {
+        override fun onViewAttachedToWindow(v: View) { a?.cancel(); a = Motion.pulse { alpha = it } }
+        override fun onViewDetachedFromWindow(v: View) { a?.cancel(); a = null; alpha = 1f }
+    })
+    if (isAttachedToWindow) a = Motion.pulse { alpha = it }
 }
 
 /** window insets in px (status bar / cutout, gesture bar, keyboard); screens subscribe and re-pad themselves */
@@ -52,17 +72,24 @@ object Host {
 /** the back button closes the newest overlay first */
 object Back {
     private val stack = ArrayList<() -> Unit>()
+    var idle: (() -> Unit)? = null              // told when the last open panel closes
     fun push(f: () -> Unit) { stack.add(f) }
-    fun remove(f: () -> Unit) { stack.remove(f) }
-    fun handle(): Boolean { if (stack.isEmpty()) return false; val f = stack.removeAt(stack.size - 1); f(); return true }
+    fun remove(f: () -> Unit) { if (stack.remove(f) && stack.isEmpty()) idle?.invoke() }
+    fun handle(): Boolean { if (stack.isEmpty()) return false; val f = stack.removeAt(stack.size - 1); f(); if (stack.isEmpty()) idle?.invoke(); return true }
+    fun empty() = stack.isEmpty()
+    fun clear() = stack.clear()
 }
 
-// ------------------------------------------------------------------ press feedback: the control shrinks a little while pressed and springs back (no highlight anywhere, like the page)
-fun View.pressFx(radiusDp: Float = 12f, scale: Float = 0.98f) {
+// ------------------------------------------------------------------ press feedback (Change): dims to 60% at once, recovers over 120ms. Disabled views never get here.
+// The recovery stops if anything else sets the alpha meanwhile (a click that dims its own button while it works).
+fun View.pressFx() {
+    var rec: ValueAnimator? = null
     setOnTouchListener { v, e ->
         when (e.actionMasked) {
-            MotionEvent.ACTION_DOWN -> if (scale < 1f) v.animate().scaleX(scale).scaleY(scale).setDuration(90).setInterpolator(Motion.EASE).start()
-            MotionEvent.ACTION_UP, MotionEvent.ACTION_CANCEL -> v.animate().scaleX(1f).scaleY(1f).setDuration(260).setInterpolator(Motion.SPRING).start()
+            MotionEvent.ACTION_DOWN -> { rec?.cancel(); v.alpha = 0.6f }
+            MotionEvent.ACTION_UP, MotionEvent.ACTION_CANCEL -> { rec?.cancel(); var last = v.alpha
+                rec = ValueAnimator.ofFloat(last, 1f).apply { duration = Motion.CHANGE; interpolator = Motion.CURVE
+                    addUpdateListener { a -> if (v.alpha != last) a.cancel() else { last = a.animatedValue as Float; v.alpha = last } }; start() } }
         }
         false
     }
@@ -87,20 +114,44 @@ fun button(ctx: Context, label: String, style: String = "normal", small: Boolean
     val t = text(ctx, label, size, Pal.TEXT, weight = 550); t.gravity = Gravity.CENTER; t.isClickable = true; t.isFocusable = true; t.maxLines = 1
     var border = 1f; var ph = padH; var pv = padV
     when (style) {
-        "primary" -> { t.setTextColor(Pal.INK); t.background = box(Pal.TEXT, 999f, ctx, Color.TRANSPARENT) }
-        "danger" -> { t.setTextColor(Color.WHITE); t.background = box(Pal.DANGER, 999f, ctx, Color.TRANSPARENT) }
-        "ghost" -> { t.setTextColor(Pal.MUTED); t.background = box(Color.TRANSPARENT, 999f, ctx, Color.TRANSPARENT) }
+        "primary" -> { t.setTextColor(Pal.INK); t.background = box(Pal.TEXT, 12f, ctx, Color.TRANSPARENT) }
+        "danger" -> { t.setTextColor(Pal.INK); t.background = box(Pal.DANGER, 12f, ctx, Color.TRANSPARENT) }
+        "ghost" -> { t.setTextColor(Pal.MUTED); t.background = box(Color.TRANSPARENT, 12f, ctx, Color.TRANSPARENT) }
         "text" -> { border = 0f; pv = if (small) 7f else 12f; ph = if (small) 12f else 12f; t.setTextColor(Pal.MUTED); t.background = null }
         "retry" -> { border = 0f; pv = 6f; ph = 14f; t.css(13.5f, 1.55f, 550, Pal.TEXT); t.background = box(Pal.S3, 999f, ctx) }
-        else -> t.background = box(Pal.S1, 999f, ctx, Pal.LINE_HI)
+        else -> t.background = box(Pal.S1, 12f, ctx, Pal.LINE_HI)
     }
     t.setPadding(ctx.px(ph + border), ctx.px(pv + border), ctx.px(ph + border), ctx.px(pv + border))
-    t.pressFx(999f, if (style == "retry") 0.95f else if (style == "text") 0.96f else 0.975f); return t
+    t.pressFx(); return t
+}
+
+/** .seg: equal choices on an S1 track; the chosen one sits on the page colour with a LINE_HI edge. Colours change over 120ms (Change). */
+fun segmented(ctx: Context, options: List<Pair<String, String>>, cur: String, onPick: (String) -> Unit): LinearLayout {
+    val row = LinearLayout(ctx).apply { orientation = LinearLayout.HORIZONTAL; background = box(Pal.S1, 12f, ctx, Pal.LINE); val p = ctx.px(4f); setPadding(p, p, p, p) }
+    val items = ArrayList<TextView>()
+    fun paint(sel: String, animate: Boolean) {
+        for (t in items) {
+            val on = t.tag == sel; t.isSelected = on; t.contentDescription = if (on) "${t.text}, selected" else t.text
+            val to = if (on) Pal.TEXT else Pal.MUTED; val from = t.currentTextColor
+            if (!animate || from == to) t.setTextColor(to)
+            else ValueAnimator.ofObject(android.animation.ArgbEvaluator(), from, to).apply { duration = Motion.CHANGE; interpolator = Motion.CURVE; addUpdateListener { a -> t.setTextColor(a.animatedValue as Int) }; start() }
+        }
+    }
+    for ((key, label) in options) {
+        val t = text(ctx, label, 14f, Pal.MUTED, weight = 550); t.gravity = Gravity.CENTER; t.tag = key; t.isClickable = true; t.isFocusable = true; t.maxLines = 1
+        t.background = android.graphics.drawable.StateListDrawable().apply {
+            setEnterFadeDuration(Motion.CHANGE.toInt()); setExitFadeDuration(Motion.CHANGE.toInt())
+            addState(intArrayOf(android.R.attr.state_selected), box(Pal.BG, 9f, ctx, Pal.LINE_HI)); addState(intArrayOf(), box(Color.TRANSPARENT, 9f, ctx))
+        }
+        t.pressFx(); t.setOnClickListener { if (!t.isSelected) { paint(key, true); onPick(key) } }
+        row.addView(t, lp(0, ctx.px(38f), 1f).apply { if (items.isNotEmpty()) leftMargin = ctx.px(2f) }); items.add(t)
+    }
+    paint(cur, false); return row
 }
 
 /** an input from the website: 13/16 padding, 1px border, 12 radius, 16px text on a 1.55 line, focus lifts the colours */
 fun field(ctx: Context, hint: String, password: Boolean = false, multiline: Boolean = false, sizeDp: Float = 16f): CssEdit = CssEdit(ctx).apply {
-    css(sizeDp, 1.55f); placeholder(hint); highlightColor = 0x553A3A40
+    css(sizeDp, 1.55f); placeholder(hint); highlightColor = Pal.SEL
     setPadding(ctx.px(17f), ctx.px(14f), ctx.px(17f), ctx.px(14f)); background = box(Pal.S1, 12f, ctx, Pal.LINE)
     inputType = if (password) InputType.TYPE_CLASS_TEXT or InputType.TYPE_TEXT_VARIATION_PASSWORD else if (multiline) InputType.TYPE_CLASS_TEXT or InputType.TYPE_TEXT_FLAG_MULTI_LINE or InputType.TYPE_TEXT_FLAG_CAP_SENTENCES else InputType.TYPE_CLASS_TEXT
     gravity = Gravity.CENTER_VERTICAL; minHeight = ctx.px(13f * 2 + sizeDp * 1.55f + 2f); oneLine = !multiline; if (!multiline) { maxLines = 1; setHorizontallyScrolling(true) }
@@ -115,7 +166,7 @@ const val WRAP = ViewGroup.LayoutParams.WRAP_CONTENT
 fun roundIcon(ctx: Context, icon: String, sizeDp: Int = 36, iconDp: Int = 20, color: Int = Pal.MUTED, stroke: Int = Pal.LINE_HI, bg: Int = 0, strokeW: Float = 1.8f): FrameLayout {
     val f = FrameLayout(ctx); val ico = Ico(ctx, icon, iconDp, strokeW, color)
     f.addView(ico, FrameLayout.LayoutParams(ctx.dp(iconDp), ctx.dp(iconDp), Gravity.CENTER)); f.tag = ico
-    f.background = box(bg, 999f, ctx, stroke); f.isClickable = true; f.isFocusable = true; f.pressFx(999f, 0.93f)
+    f.background = box(bg, 999f, ctx, stroke); f.isClickable = true; f.isFocusable = true; f.pressFx()
     f.layoutParams = LinearLayout.LayoutParams(ctx.dp(sizeDp), ctx.dp(sizeDp)); return f
 }
 
@@ -127,9 +178,8 @@ object Toaster {
         cur?.let { old -> hide?.let { old.removeCallbacks(it) }; root.removeView(old) }
         val t = text(ctx, msg, 14f, Pal.TEXT, weight = 500).apply { setPadding(ctx.px(17f), ctx.px(11f), ctx.px(17f), ctx.px(11f)); background = box(Pal.S2, 14f, ctx, Pal.LINE_HI); elevation = ctx.fdp(10f); maxWidth = root.width - ctx.dp(32) }
         val p = FrameLayout.LayoutParams(WRAP, WRAP, Gravity.BOTTOM or Gravity.CENTER_HORIZONTAL); p.bottomMargin = Host.dockTop() + ctx.dp(16)
-        root.addView(t, p); cur = t; t.alpha = 0f; t.translationY = ctx.fdp(8f)
-        t.animate().alpha(1f).translationY(0f).setDuration(260).setInterpolator(Motion.EASE).start()
-        val h = Runnable { t.animate().alpha(0f).translationY(ctx.fdp(6f)).setDuration(200).setListener(object : AnimatorListenerAdapter() { override fun onAnimationEnd(a: Animator) { root.removeView(t); if (cur === t) cur = null } }).start() }
+        root.addView(t, p); cur = t; Motion.arrive(t)
+        val h = Runnable { root.removeView(t); if (cur === t) cur = null }
         hide = h; t.postDelayed(h, 2200)
     }
 }
@@ -138,8 +188,10 @@ object Toaster {
 class Switch2(ctx: Context) : View(ctx) {
     private val track = Paint(Paint.ANTI_ALIAS_FLAG); private val knob = Paint(Paint.ANTI_ALIAS_FLAG); private var f = 0f; private var anim: ValueAnimator? = null
     var on = false; private set
-    init { setOn(false, false) }
-    fun setOn(v: Boolean, animate: Boolean = true) { on = v; anim?.cancel(); if (!animate) { f = if (v) 1f else 0f; invalidate(); return }; anim = ValueAnimator.ofFloat(f, if (v) 1f else 0f).apply { duration = 220; interpolator = Motion.SPRING; addUpdateListener { f = it.animatedValue as Float; invalidate() }; start() } }
+    /** Change: the knob slides and the track recolours over 120ms; the first paint is set without motion */
+    fun setOn(v: Boolean, now: Boolean = false) { on = v; anim?.cancel(); val to = if (v) 1f else 0f
+        if (now || !isAttachedToWindow) { f = to; invalidate(); return }
+        anim = ValueAnimator.ofFloat(f, to).apply { duration = Motion.CHANGE; interpolator = Motion.CURVE; addUpdateListener { f = it.animatedValue as Float; invalidate() }; start() } }
     override fun onMeasure(w: Int, h: Int) = setMeasuredDimension(context.dp(34), context.dp(20))
     private fun mix(a: Int, b: Int, t: Float) = Color.rgb((Color.red(a) + (Color.red(b) - Color.red(a)) * t).toInt(), (Color.green(a) + (Color.green(b) - Color.green(a)) * t).toInt(), (Color.blue(a) + (Color.blue(b) - Color.blue(a)) * t).toInt())
     override fun onDraw(c: Canvas) {
@@ -166,15 +218,15 @@ object Pop {
             col.addView(text(ctx, it.label, 15f, tint)); if (it.sub != null) col.addView(text(ctx, it.sub, 12.5f, Pal.MUTED))
             row.addView(col, lp(0, WRAP, 1f))
             var sw: Switch2? = null
-            if (it.kind == "switch") { sw = Switch2(ctx); sw.setOn(it.on, false); row.addView(sw, LinearLayout.LayoutParams(WRAP, WRAP).apply { leftMargin = ctx.px(12f) }) }
+            if (it.kind == "switch") { sw = Switch2(ctx); sw.setOn(it.on, now = true); row.addView(sw, LinearLayout.LayoutParams(WRAP, WRAP).apply { leftMargin = ctx.px(12f) }) }
             if (it.kind == "check") { row.addView(Ico(ctx, "check", 19, 1.8f, if (it.on) Pal.TEXT else Color.TRANSPARENT), LinearLayout.LayoutParams(ctx.px(19f), ctx.px(19f)).apply { leftMargin = ctx.px(12f) }) }
-            row.pressFx(11f, 0.98f)
+            row.pressFx()
             row.setOnClickListener { _ -> if (it.kind == "switch") { sw?.setOn(!sw.on); it.onTap(sw) } else { if (it.closeOnTap) dismiss(); it.onTap(null) } }
             card.addView(row, lp(MATCH, WRAP))
         }
         dismiss = {
             if (!closed) { closed = true; Back.remove(dismiss); onClose?.invoke()
-                card.animate().alpha(0f).scaleX(0.95f).scaleY(0.95f).setDuration(120).withEndAction { root.removeView(catcher) }.start() }
+                root.removeView(catcher) }
         }
         catcher.setOnClickListener { dismiss() }
         root.addView(catcher, FrameLayout.LayoutParams(MATCH, MATCH))
@@ -185,10 +237,7 @@ object Pop {
         x = x.coerceIn(ctx.dp(8), Math.max(ctx.dp(8), root.width - w - ctx.dp(8)))
         var y = if (above) ay - h - ctx.px(gapDp) else ay + anchor.height + ctx.px(gapDp)
         y = y.coerceIn(ctx.dp(8), Math.max(ctx.dp(8), root.height - h - ctx.dp(8)))
-        catcher.addView(card, FrameLayout.LayoutParams(w, h).apply { leftMargin = x; topMargin = y })
-        card.pivotX = if (leftFromRight >= 0) w.toFloat() else 0f; card.pivotY = if (above) h.toFloat() else 0f
-        card.alpha = 0f; card.scaleX = 0.92f; card.scaleY = 0.92f; card.translationY = ctx.fdp(6f)
-        card.animate().alpha(1f).scaleX(1f).scaleY(1f).translationY(0f).setDuration(180).setInterpolator(Motion.EASE).start()
+        catcher.addView(card, FrameLayout.LayoutParams(w, h).apply { leftMargin = x; topMargin = y }); Motion.arrive(card)
         Back.push(dismiss); return dismiss
     }
 }
@@ -197,9 +246,9 @@ object Pop {
 class Sheet(private val widthDp: Int = 420, private val bottom: Boolean = false) {
     private val ctx = Host.act
     private val radius = if (bottom) 24f else 28f
-    val card = LinearLayout(ctx).apply { orientation = LinearLayout.VERTICAL; background = box(Pal.RAISE, radius, ctx, Pal.LINE_HI); setPadding(ctx.px(21f), ctx.px(19f), ctx.px(21f), ctx.px(21f)) }
+    val card = LinearLayout(ctx).apply { orientation = LinearLayout.VERTICAL; background = box(Pal.BG, radius, ctx, Pal.LINE); setPadding(ctx.px(21f), ctx.px(19f), ctx.px(21f), ctx.px(21f)) }
     private val layer = FrameLayout(ctx)
-    private val scrim = View(ctx).apply { setBackgroundColor(Color.argb(178, 0, 0, 0)) }
+    private val scrim = View(ctx).apply { setBackgroundColor(Pal.SCRIM) }
     private val scroller = android.widget.ScrollView(ctx).apply { isVerticalScrollBarEnabled = false; overScrollMode = View.OVER_SCROLL_NEVER; isFillViewport = false }
     var onClose: (() -> Unit)? = null
     private var closing = false; private var shown = false
@@ -223,42 +272,22 @@ class Sheet(private val widthDp: Int = 420, private val bottom: Boolean = false)
         val w = if (bottom) Math.min(ctx.px(420f), Host.root.width - ctx.px(20f)) else Math.min(ctx.px(widthDp.toFloat()), Host.root.width - ctx.px(38f))
         layer.addView(scroller, FrameLayout.LayoutParams(w, WRAP, if (bottom) Gravity.BOTTOM or Gravity.CENTER_HORIZONTAL else Gravity.CENTER))
         pad(); Insets.listeners.add(insetsCb)
-        Host.root.addView(layer, FrameLayout.LayoutParams(MATCH, MATCH))
-        scrim.alpha = 0f; scrim.animate().alpha(1f).setDuration(250).start()
-        if (bottom) { scroller.alpha = 0f; scroller.translationY = ctx.fdp(40f); scroller.animate().alpha(1f).translationY(0f).setDuration(320).setInterpolator(Motion.EASE).start() }
-        else { scroller.alpha = 0f; scroller.scaleX = 0.94f; scroller.scaleY = 0.94f; scroller.translationY = ctx.fdp(6f); scroller.animate().alpha(1f).scaleX(1f).scaleY(1f).translationY(0f).setDuration(320).setInterpolator(Motion.SPRING).start() }
+        Host.root.addView(layer, FrameLayout.LayoutParams(MATCH, MATCH)); Motion.fadeIn(scrim); Motion.arrive(scroller)
         Back.push(backCb); return this
     }
     fun close(after: (() -> Unit)? = null) {
         if (closing) return; closing = true; Back.remove(backCb); Insets.listeners.remove(insetsCb)
         (ctx.getSystemService(Context.INPUT_METHOD_SERVICE) as android.view.inputmethod.InputMethodManager).hideSoftInputFromWindow(layer.windowToken, 0)
-        scrim.animate().alpha(0f).setDuration(170).start()
-        val anim = scroller.animate().alpha(0f).setDuration(if (bottom) 200 else 170).setInterpolator(Motion.EASE)
-        if (bottom) anim.translationY(ctx.fdp(40f)) else anim.scaleX(0.96f).scaleY(0.96f).translationY(ctx.fdp(6f))
-        anim.withEndAction { Host.root.removeView(layer); onClose?.invoke(); after?.invoke() }.start()
+        Host.root.removeView(layer); onClose?.invoke(); after?.invoke()
     }
 }
 
-// ------------------------------------------------------------------ a dot that beats (waiting / thinking / typing)
+// ------------------------------------------------------------------ the busy dot (waiting / thinking / transcribing): Wait, and only while it is shown
 class Dot(ctx: Context, private val sizeDp: Int = 8, dotColor: Int = Pal.TEXT) : View(ctx) {
     private val p = Paint(Paint.ANTI_ALIAS_FLAG).apply { color = dotColor }
-    private var anim: ValueAnimator? = null; private var f = 0f
+    private var anim: ValueAnimator? = null
     override fun onMeasure(w: Int, h: Int) = setMeasuredDimension(context.dp(sizeDp), context.dp(sizeDp))
-    override fun onAttachedToWindow() { super.onAttachedToWindow(); start() }
-    override fun onDetachedFromWindow() { anim?.cancel(); super.onDetachedFromWindow() }
-    private fun start() { anim?.cancel(); anim = ValueAnimator.ofFloat(0f, 1f).apply { duration = 900; repeatCount = ValueAnimator.INFINITE; addUpdateListener { f = it.animatedValue as Float; invalidate() }; start() } }
-    override fun onDraw(c: Canvas) { val beat = 1f - Math.abs(f * 2f - 1f); val k = 1f - beat; val s = 0.7f + 0.3f * k; p.alpha = (255 * (0.25f + 0.75f * k)).toInt(); c.drawCircle(width / 2f, height / 2f, width / 2f * s, p) }
-}
-
-/** text whose colours sweep across it (the "Thinking" and "Searching the web" words): faint -> white -> faint, 1.5s, like the page */
-class Shimmer(ctx: Context) : CssText(ctx) {
-    private var anim: ValueAnimator? = null; private var shift = 0f
-    init { css(14f, 1.55f, 400, Pal.MUTED) }
-    override fun onAttachedToWindow() { super.onAttachedToWindow(); anim = ValueAnimator.ofFloat(1.1f, -1.1f).apply { duration = 1500; repeatCount = ValueAnimator.INFINITE; interpolator = LinearInterpolator(); addUpdateListener { shift = it.animatedValue as Float; sweep() }; start() } }
-    override fun onDetachedFromWindow() { anim?.cancel(); super.onDetachedFromWindow() }
-    private fun sweep() {
-        val w = Math.max(1, width) * 2.2f
-        val g = android.graphics.LinearGradient(0f, 0f, w, 0f, intArrayOf(Pal.FAINT, Pal.TEXT, Pal.FAINT), floatArrayOf(0f, 0.45f, 0.9f), android.graphics.Shader.TileMode.CLAMP)
-        val m = android.graphics.Matrix(); m.setTranslate(shift * width, 0f); g.setLocalMatrix(m); paint.shader = g; invalidate()
-    }
+    override fun onVisibilityAggregated(isVisible: Boolean) { super.onVisibilityAggregated(isVisible); anim?.cancel(); anim = if (isVisible) Motion.pulse { alpha = it } else null }
+    override fun onDetachedFromWindow() { anim?.cancel(); anim = null; super.onDetachedFromWindow() }
+    override fun onDraw(c: Canvas) { c.drawCircle(width / 2f, height / 2f, width / 2f, p) }
 }

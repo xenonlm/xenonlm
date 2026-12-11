@@ -36,35 +36,25 @@ fun passwordRow(ctx: Context, hint: String = "Password"): Pair<FrameLayout, CssE
     return row to f
 }
 
-/** the 0.38s shake the website plays when an error appears */
-fun shake(v: View) { v.animate().cancel(); val d = Host.act.fdp(6f); v.animate().translationX(-d).setDuration(76).withEndAction { v.animate().translationX(d * 0.83f).setDuration(76).withEndAction { v.animate().translationX(-d * 0.5f).setDuration(76).withEndAction { v.animate().translationX(d * 0.33f).setDuration(76).withEndAction { v.animate().translationX(0f).setDuration(76).start() }.start() }.start() }.start() }.start() }
-
 fun errorText(ctx: Context) = text(ctx, "", 14f, Pal.DANGER).apply { visibility = View.GONE }
-fun TextView.say(msg: String?) { if (msg.isNullOrEmpty()) { visibility = View.GONE; text = "" } else { text = msg; visibility = View.VISIBLE; shake(this) } }
+fun TextView.say(msg: String?) { if (msg.isNullOrEmpty()) { visibility = View.GONE; text = "" } else { text = msg; visibility = View.VISIBLE } }
 /** .set-h: 12.5px, weight 650, 0.4px spacing, capitals */
 fun sectionHead(ctx: Context, t: String) = text(ctx, t.uppercase(), 12.5f, Pal.FAINT, weight = 650, ls = 0.4f)
 
-/** the website's range input: a 4px track (S3) and a 20px white thumb that grows to 1.2 while held; the view is 20px tall with 8px negative margins so the layout is the page's 4px */
+/** the website's range input: a 4px track (S3) and a 20px thumb in the text colour (it does not grow while held, like the page); the view is 20px tall with 8px negative margins so the layout is the page's 4px */
 class SliderView(ctx: Context, private val min: Float, private val max: Float) : View(ctx) {
-    private val p = Paint(Paint.ANTI_ALIAS_FLAG); var value = min; var onChange: (Float) -> Unit = {}; private var grow = 1f; private var a: android.animation.ValueAnimator? = null
+    private val p = Paint(Paint.ANTI_ALIAS_FLAG); var value = min; var onChange: (Float) -> Unit = {}
     override fun onMeasure(w: Int, h: Int) = setMeasuredDimension(MeasureSpec.getSize(w), context.px(20f))
     fun set(v: Float) { value = v.coerceIn(min, max); invalidate() }
-    private fun scaleTo(t: Float) { a?.cancel(); a = android.animation.ValueAnimator.ofFloat(grow, t).apply { duration = 150; interpolator = Motion.EASE; addUpdateListener { grow = it.animatedValue as Float; invalidate() }; start() } }
     override fun onDraw(c: Canvas) {
         val tr = context.fdp(10f); val cy = height / 2f; val th = context.fdp(2f)
         p.color = Pal.S3; c.drawRoundRect(RectF(0f, cy - th, width.toFloat(), cy + th), th, th, p)
-        val x = tr + (width - 2 * tr) * (value - min) / (max - min); p.color = Pal.TEXT; c.drawCircle(x, cy, tr * grow, p)
+        val x = tr + (width - 2 * tr) * (value - min) / (max - min); p.color = Pal.TEXT; c.drawCircle(x, cy, tr, p)
     }
     override fun onTouchEvent(e: MotionEvent): Boolean {
         parent?.requestDisallowInterceptTouchEvent(true); val tr = context.fdp(10f)
-        when (e.actionMasked) { MotionEvent.ACTION_DOWN -> scaleTo(1.2f); MotionEvent.ACTION_UP, MotionEvent.ACTION_CANCEL -> scaleTo(1f) }
         val v = min + ((e.x - tr) / (width - 2 * tr)).coerceIn(0f, 1f) * (max - min); value = v; invalidate(); onChange(v); return true
     }
-}
-
-fun Sheet.rise(delays: List<Long> = emptyList()) {
-    val ctx = Host.act
-    for (i in 0 until card.childCount) { val v = card.getChildAt(i); v.alpha = 0f; v.translationY = ctx.fdp(12f); v.animate().alpha(1f).translationY(0f).setStartDelay(delays.getOrElse(i) { 0L }).setDuration(420).setInterpolator(Motion.EASE).start() }
 }
 
 object Dialogs {
@@ -89,8 +79,11 @@ object Dialogs {
     }
 
     // ---------------------------------------------------------------- settings
-    fun settings(version: String, state: () -> JSONObject?, check: () -> Unit, install: () -> Unit, supportTap: () -> Unit): (JSONObject) -> Unit {
+    fun settings(version: String, state: () -> JSONObject?, check: () -> Unit, install: () -> Unit, pick: (String) -> Unit): (JSONObject) -> Unit {
         val ctx = Host.act; val s = Sheet(420); s.title("Settings")
+        val look = LinearLayout(ctx).apply { orientation = LinearLayout.VERTICAL }
+        look.addView(sectionHead(ctx, "Appearance"), lp(MATCH, WRAP).apply { bottomMargin = ctx.px(8f) })
+        look.addView(segmented(ctx, listOf(Pal.LIGHT to "Light", Pal.DARK to "Dark", Pal.DEVICE to "Device"), Pal.choice(ctx), pick), lp(MATCH, WRAP))
         val app = LinearLayout(ctx).apply { orientation = LinearLayout.VERTICAL }
         fun head(t: String) = app.addView(sectionHead(ctx, t), lp(MATCH, WRAP).apply { bottomMargin = ctx.px(2f) })
         fun setRow(): LinearLayout = LinearLayout(ctx).apply { orientation = LinearLayout.HORIZONTAL; gravity = Gravity.CENTER_VERTICAL; minimumHeight = ctx.px(44f) }
@@ -99,32 +92,28 @@ object Dialogs {
         val ur = setRow(); val ut = text(ctx, "Checking for updates…", 14f, Pal.FAINT); val ub = button(ctx, "Check again", "text", small = true).apply { visibility = View.GONE; setTextColor(Pal.TEXT) }
         ur.addView(ut, lp(0, WRAP, 1f)); ur.addView(ub, lp(WRAP, WRAP).apply { leftMargin = ctx.px(8f); rightMargin = -ctx.px(12f) }); app.addView(ur, lp(MATCH, WRAP))
         val bar = FrameLayout(ctx).apply { background = box(Pal.S3, 4f, ctx); visibility = View.GONE }; val fill = View(ctx).apply { background = box(Pal.TEXT, 4f, ctx) }; bar.addView(fill, FrameLayout.LayoutParams(0, MATCH)); app.addView(bar, lp(MATCH, ctx.px(4f)).apply { topMargin = ctx.px(2f); bottomMargin = ctx.px(6f) })
-        val sup = LinearLayout(ctx).apply { orientation = LinearLayout.VERTICAL }
-        sup.addView(sectionHead(ctx, "Support"), lp(MATCH, WRAP).apply { bottomMargin = ctx.px(6f) })
-        sup.addView(text(ctx, "One-person project on free compute.\nAny support helps.", 14f, Pal.MUTED, lh = 1.45f), lp(MATCH, WRAP))
-        val sb = button(ctx, "Support Xenon", "primary", small = true); sb.setOnClickListener { supportTap() }; sup.addView(sb, lp(WRAP, WRAP).apply { topMargin = ctx.px(12f) })
-        s.add(sup, 6f); s.add(app, 6f)
+        s.add(look, 6f); s.add(app, 6f)
         var cur: JSONObject? = state()
         val paint: (JSONObject?) -> Unit = { st ->
             val k = st?.optString("state") ?: "idle"; val pr = st?.optInt("progress") ?: 0
             ut.text = when (k) { "checking" -> "Checking for updates…"; "uptodate" -> "You have the latest version"; "available" -> "Version ${st?.optString("latest")} is ready"; "downloading" -> "Downloading… $pr%"; "installing" -> st?.optString("message").orEmpty().ifEmpty { "Installing…" }; "error" -> st?.optString("message").orEmpty().ifEmpty { "Couldn't check for updates" }; else -> "" }
             ub.visibility = if (k in listOf("available", "error", "uptodate")) View.VISIBLE else View.GONE; ub.text = if (k == "available") "Update" else "Check again"
             bar.visibility = if (k == "downloading") View.VISIBLE else View.GONE; val target = (Math.max(0, pr) / 100f * (bar.width.takeIf { w -> w > 0 } ?: ctx.dp(300))).toInt(); val from = (fill.layoutParams as FrameLayout.LayoutParams).width
-            android.animation.ValueAnimator.ofInt(from, target).apply { duration = 250; interpolator = Motion.EASE; addUpdateListener { fill.layoutParams = (fill.layoutParams as FrameLayout.LayoutParams).also { lp -> lp.width = it.animatedValue as Int } }; start() }
+            if (from != target) fill.layoutParams = (fill.layoutParams as FrameLayout.LayoutParams).also { lp -> lp.width = target }
         }
         ub.setOnClickListener { if (cur?.optString("state") == "available") install() else check() }
-        s.show(); s.rise(listOf(0L, 40L, 80L, 120L)); paint(cur); if (cur == null || cur?.optString("state") == "idle") check()
+        s.show(); paint(cur); if (cur == null || cur?.optString("state") == "idle") check()
         s.onClose = { Settings.listener = null }
         val l: (JSONObject) -> Unit = { j -> cur = j; paint(j) }; Settings.listener = l; return l
     }
 
     // ---------------------------------------------------------------- the file viewer (tap a file in a message to read it here)
     fun fileViewer(name: String, body: String) {
-        val ctx = Host.act; val layer = FrameLayout(ctx).apply { setBackgroundColor(Color.BLACK); isClickable = true }
+        val ctx = Host.act; val layer = FrameLayout(ctx).apply { setBackgroundColor(Pal.BG); isClickable = true }
         val chunks = ArrayList<String>(); var i = 0
         while (i < body.length) { var e = Math.min(body.length, i + 1800); if (e < body.length) { val nl = body.lastIndexOf('\n', e); if (nl > i + 600) e = nl + 1 }; chunks.add(body.substring(i, e)); i = e }
         val list = ListView(ctx).apply { divider = null; dividerHeight = 0; overScrollMode = View.OVER_SCROLL_NEVER; isVerticalScrollBarEnabled = false; setSelector(android.R.color.transparent) }
-        val top = LinearLayout(ctx).apply { orientation = LinearLayout.HORIZONTAL; gravity = Gravity.CENTER_VERTICAL; setBackgroundColor(Color.BLACK) }
+        val top = LinearLayout(ctx).apply { orientation = LinearLayout.HORIZONTAL; gravity = Gravity.CENTER_VERTICAL; setBackgroundColor(Pal.BG) }
         val back = roundIcon(ctx, "x", 40, 20, Pal.MUTED, Color.TRANSPARENT); top.addView(back, LinearLayout.LayoutParams(ctx.dp(40), ctx.dp(40)))
         top.addView(text(ctx, name, 16f, Pal.TEXT, true).apply { maxLines = 1; ellipsize = TextUtils.TruncateAt.MIDDLE }, lp(0, WRAP, 1f).apply { leftMargin = ctx.dp(8) })
         val cp = roundIcon(ctx, "copy", 40, 19, Pal.MUTED, Color.TRANSPARENT); top.addView(cp, LinearLayout.LayoutParams(ctx.dp(40), ctx.dp(40)))
@@ -137,10 +126,10 @@ object Dialogs {
         }
         fun pad() { col.setPadding(Insets.left, Insets.top, Insets.right, 0) }; pad(); val cb: () -> Unit = { pad() }; Insets.listeners.add(cb)
         var closing = false; lateinit var close: () -> Unit
-        close = { if (!closing) { closing = true; Back.remove(close); Insets.listeners.remove(cb); layer.animate().alpha(0f).translationY(ctx.fdp(24f)).setDuration(200).setInterpolator(Motion.EASE).withEndAction { Host.root.removeView(layer) }.start() } }
+        close = { if (!closing) { closing = true; Back.remove(close); Insets.listeners.remove(cb); Host.root.removeView(layer) } }
         back.setOnClickListener { close() }
         cp.setOnClickListener { (ctx.getSystemService(Context.CLIPBOARD_SERVICE) as ClipboardManager).setPrimaryClip(ClipData.newPlainText("file", body)); Toaster.show("Copied") }
-        Host.root.addView(layer, FrameLayout.LayoutParams(MATCH, MATCH)); layer.alpha = 0f; layer.translationY = ctx.fdp(24f); layer.animate().alpha(1f).translationY(0f).setDuration(300).setInterpolator(Motion.EASE).start(); Back.push(close)
+        Host.root.addView(layer, FrameLayout.LayoutParams(MATCH, MATCH)); Motion.arrive(layer); Back.push(close)
     }
 
     // ---------------------------------------------------------------- photo cropper

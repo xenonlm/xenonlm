@@ -1,6 +1,5 @@
 package com.xenonlm.app
 
-import android.animation.ValueAnimator
 import android.content.Context
 import android.graphics.Canvas
 import android.graphics.Color
@@ -47,7 +46,7 @@ object Live {
 fun actButton(ctx: Context, icon: String, label: String, onTap: (FrameLayout, Ico) -> Unit): FrameLayout {
     val f = FrameLayout(ctx); val ico = Ico(ctx, icon, 17, 1.8f, Pal.FAINT)
     f.addView(ico, FrameLayout.LayoutParams(ctx.px(17f), ctx.px(17f), Gravity.CENTER)); f.contentDescription = label
-    f.isClickable = true; f.isFocusable = true; f.pressFx(999f, 0.92f); f.setOnClickListener { onTap(f, ico) }
+    f.isClickable = true; f.isFocusable = true; f.pressFx(); f.setOnClickListener { onTap(f, ico) }
     f.layoutParams = LinearLayout.LayoutParams(ctx.px(32f), ctx.px(32f)); return f
 }
 
@@ -58,7 +57,7 @@ class FileChip(ctx: Context, name: String, sub: String = "", bad: Boolean = fals
     private var limit = 0
     init {
         orientation = HORIZONTAL; gravity = Gravity.CENTER_VERTICAL; setPadding(ctx.px(13f), ctx.px(9f), ctx.px(13f), ctx.px(9f))
-        background = box(Pal.S1, 14f, ctx, if (bad) 0x66FF5A5F else Pal.LINE)
+        background = box(Pal.S1, 14f, ctx, if (bad) (Pal.DANGER and 0x00FFFFFF) or 0x66000000 else Pal.LINE)
         addView(Ico(ctx, "file", 18, 1.8f, Pal.MUTED), LayoutParams(ctx.px(18f), ctx.px(18f)).apply { rightMargin = ctx.px(8f) })
         nameView = text(ctx, name, 14f, Pal.TEXT); nameView.maxLines = 1; nameView.ellipsize = TextUtils.TruncateAt.END; addView(nameView, LayoutParams(WRAP, WRAP))
         if (sub.isNotEmpty()) { subView = text(ctx, sub, 14f, if (bad) Pal.DANGER else Pal.FAINT).apply { maxLines = 1 }; addView(subView, LayoutParams(WRAP, WRAP).apply { leftMargin = ctx.px(8f) }) }
@@ -90,18 +89,18 @@ class FadeBox(ctx: Context) : FrameLayout(ctx) {
 
 /** "Thinking" (live preview) / "Thought for 3 seconds" (folded, tap to open) */
 class ThinkView(ctx: Context) : LinearLayout(ctx) {
-    private val shimmer = Shimmer(ctx).apply { text = "Thinking" }
+    private val live = text(ctx, "Thinking", 14f, Pal.MUTED)
     private val plain = text(ctx, "", 14f, Pal.MUTED)
     private val chev = Ico(ctx, "chev", 15, 1.8f, Pal.MUTED)
     private val wrap = FadeBox(ctx)
     private val body = text(ctx, "", 13.5f, Pal.MUTED, lh = 1.6f)
-    private var open = false; private var thinking = false; private var anim: ValueAnimator? = null; private var first = true
+    private var open = false; private var thinking = false; private var first = true
     var onToggle: ((Boolean) -> Unit)? = null
     init {
         orientation = VERTICAL
         val head = LinearLayout(ctx).apply { orientation = HORIZONTAL; gravity = Gravity.CENTER_VERTICAL; setPadding(0, ctx.px(2f), 0, ctx.px(2f)); isClickable = true }
-        head.addView(shimmer); head.addView(plain); head.addView(chev, LayoutParams(ctx.px(15f), ctx.px(15f)).apply { leftMargin = ctx.px(4f) })
-        head.setOnClickListener { if (!thinking) { open = !open; onToggle?.invoke(open); apply(true) } }
+        head.addView(live); head.addView(plain); head.addView(chev, LayoutParams(ctx.px(15f), ctx.px(15f)).apply { leftMargin = ctx.px(4f) })
+        head.setOnClickListener { if (!thinking) { open = !open; onToggle?.invoke(open); apply() } }
         addView(head, LayoutParams(WRAP, WRAP))
         val inner = LinearLayout(ctx).apply { orientation = HORIZONTAL }
         inner.addView(View(ctx).apply { setBackgroundColor(Pal.LINE_HI) }, LayoutParams(ctx.px(2f), MATCH))
@@ -110,28 +109,29 @@ class ThinkView(ctx: Context) : LinearLayout(ctx) {
         addView(wrap, LayoutParams(MATCH, 0).apply { topMargin = ctx.px(6f); bottomMargin = ctx.px(2f) })
         setPadding(0, 0, 0, ctx.px(8f))
     }
-    fun reset() { anim?.cancel(); first = true; thinking = false; open = false }
+    fun reset() { thinking = false; open = false; first = true }
     private fun contentH(): Int {
         val w = (if (width > 0) width else resources.displayMetrics.widthPixels - context.px(32f)) - context.px(17f)
         body.measure(MeasureSpec.makeMeasureSpec(w, MeasureSpec.EXACTLY), MeasureSpec.makeMeasureSpec(0, MeasureSpec.UNSPECIFIED)); return body.measuredHeight
     }
     private fun target(): Int = if (thinking) Math.min(contentH(), Math.round(8f * 13.5f * resources.displayMetrics.density)) else if (open) contentH() else 0
-    private fun apply(animate: Boolean) {
-        val to = target(); val lp = wrap.layoutParams as LayoutParams
+    /** the text opens at its full height and Arrives; it folds at once (Leave); the chevron turns over 120ms (Change). A freshly bound row is set without motion. */
+    private fun apply() {
+        val to = target(); val lp = wrap.layoutParams as LayoutParams; val wasShut = lp.height == 0
         wrap.fade = thinking && contentH() > Math.round(8f * 13.5f * resources.displayMetrics.density)
-        chev.animate().rotation(if (open || thinking) 0f else -90f).setDuration(if (animate) 300 else 0).setInterpolator(Motion.EASE).start()
-        anim?.cancel()
-        if (!animate || first) { lp.height = to; wrap.layoutParams = lp; wrap.alpha = if (to > 0) 1f else 0f; first = false; return }
-        anim = ValueAnimator.ofInt(lp.height, to).apply { duration = 350; interpolator = Motion.EASE; addUpdateListener { lp.height = it.animatedValue as Int; wrap.layoutParams = lp }; start() }
-        wrap.animate().alpha(if (to > 0) 1f else 0f).setDuration(250).setInterpolator(Motion.EASE).start()
+        val rot = if (open || thinking) 0f else -90f
+        if (first) chev.rotation = rot else if (chev.rotation != rot) chev.animate().rotation(rot).setDuration(Motion.CHANGE).setInterpolator(Motion.CURVE).start()
+        if (lp.height != to) { lp.height = to; wrap.layoutParams = lp }
+        if (to == 0) { wrap.animate().cancel(); wrap.alpha = 0f } else if (wasShut && !first) Motion.arrive(wrap) else if (wrap.alpha == 0f) wrap.alpha = 1f
+        first = false
     }
     fun set(think: String, isThinking: Boolean, secs: Double?, userOpen: Boolean?) {
-        val was = thinking; thinking = isThinking; open = userOpen ?: isThinking
-        shimmer.visibility = if (isThinking) VISIBLE else GONE; plain.visibility = if (isThinking) GONE else VISIBLE
+        thinking = isThinking; open = userOpen ?: isThinking
+        live.visibility = if (isThinking) VISIBLE else GONE; plain.visibility = if (isThinking) GONE else VISIBLE
         val s = if (secs != null && secs > 0) Math.max(1, Math.round(secs).toInt()) else 0
         plain.text = if (s > 0) "Thought for $s second${if (s == 1) "" else "s"}" else "Thought process"
         if (body.text.toString() != think) body.text = think
-        apply(was != isThinking || (!isThinking))
+        apply()
     }
 }
 
@@ -195,25 +195,22 @@ class UserRow(ctx: Context, private val act: RowActions) : LinearLayout(ctx) {
     fun bind(m: Msg, maxW: Int) {
         var t = m.content; chipHolder.removeAllViews()
         val f = Fmt.FILE_RE.find(t)
-        if (f != null) { val chip = FileChip(context, f.groupValues[1]); chip.maxChipWidth((maxW * 0.85f).toInt()); chip.pressFx(14f, 0.98f); chip.setOnClickListener { act.openFile(f.groupValues[1], f.groupValues[2]) }; chip.layoutParams = FrameLayout.LayoutParams(WRAP, WRAP); chipHolder.addView(chip); chipHolder.visibility = VISIBLE; t = t.substring(f.value.length) }
+        if (f != null) { val chip = FileChip(context, f.groupValues[1]); chip.maxChipWidth((maxW * 0.85f).toInt()); chip.pressFx(); chip.setOnClickListener { act.openFile(f.groupValues[1], f.groupValues[2]) }; chip.layoutParams = FrameLayout.LayoutParams(WRAP, WRAP); chipHolder.addView(chip); chipHolder.visibility = VISIBLE; t = t.substring(f.value.length) }
         else chipHolder.visibility = GONE
         bubble.maxWidth = (maxW * 0.85f).toInt(); bubble.text = t; bubble.visibility = if (t.isBlank()) GONE else VISIBLE
         val shown = t.ifBlank { m.content }
         meta.removeAllViews()
         if (m.id != null) {
-            meta.addView(actButton(context, "copy", "Copy") { b, ico -> act.copy(shown) { ico.setIcon("check"); ico.tint = Pal.TEXT; popIcon(ico); b.postDelayed({ ico.setIcon("copy"); ico.tint = Pal.FAINT }, 1400) } })
+            meta.addView(actButton(context, "copy", "Copy") { b, ico -> act.copy(shown) { ico.setIcon("check"); ico.tint = Pal.TEXT; b.postDelayed({ ico.setIcon("copy"); ico.tint = Pal.FAINT }, 1400) } })
             meta.addView(actButton(context, "edit", "Edit") { _, _ -> act.edit(m) }, LinearLayout.LayoutParams(context.px(32f), context.px(32f)).apply { leftMargin = context.px(2f) })
         }
     }
 }
 
-/** the icon pops in (pop .3s spring) when a button turns into a check */
-fun popIcon(v: View) { v.alpha = 0f; v.scaleX = 0.94f; v.scaleY = 0.94f; v.translationY = v.context.fdp(6f); v.animate().alpha(1f).scaleX(1f).scaleY(1f).translationY(0f).setDuration(300).setInterpolator(Motion.SPRING).start() }
-
 class AssistRow(ctx: Context, private val act: RowActions) : LinearLayout(ctx) {
-    private val think = ThinkView(ctx); private val wait = LinearLayout(ctx); private val dot = Dot(ctx); private val label = Shimmer(ctx)
+    private val think = ThinkView(ctx); private val wait = LinearLayout(ctx); private val dot = Dot(ctx); private val label = text(ctx, "", 14f, Pal.MUTED)
     private val answer = AnswerView(ctx); private val err = text(ctx, "", 16f, Pal.DANGER); private val meta = LinearLayout(ctx)
-    private var answered = false; private var cur: Msg? = null
+    private var cur: Msg? = null
     val message: Msg? get() = cur
     fun tick() { answer.invalidateText() }
     init {
@@ -229,21 +226,21 @@ class AssistRow(ctx: Context, private val act: RowActions) : LinearLayout(ctx) {
     }
     /** one drawing path for static and live rows */
     fun bind(m: Msg, isLast: Boolean) {
-        if (cur !== m) { think.reset(); answered = false }; cur = m; val live = Live.msg === m
+        val same = cur === m; if (!same) think.reset(); cur = m; val live = Live.msg === m
         val sp = Md.split(m.content, live)
         val translating = m.tl != null && m.shown == null
         val ans = if (translating) "" else m.shown ?: sp.answer           // while a reply is being translated only the dots show
         val hasThink = sp.think.isNotEmpty() || (live && Regex("^\\s*<think>").containsMatchIn(m.content))
+        if (hasThink && same && think.visibility != VISIBLE) Motion.arrive(think)          // the thought box Arrives when the reply starts thinking
         think.visibility = if (hasThink) VISIBLE else GONE
         if (hasThink) think.set(sp.think, live && !sp.done, if (live) null else m.thinkSecs, m.open)
         val showWait = (live || translating) && ans.isEmpty() && sp.think.isEmpty() && Live.error == null
         wait.visibility = if (showWait) VISIBLE else GONE
         val st = Live.status
-        if (live && !st.isNullOrEmpty()) { if (label.visibility != VISIBLE) { label.visibility = VISIBLE; label.alpha = 0f; label.animate().alpha(1f).setDuration(350).setInterpolator(Motion.EASE).start() }; label.text = st } else label.visibility = GONE
+        if (live && !st.isNullOrEmpty()) { label.visibility = VISIBLE; label.text = st } else label.visibility = GONE
         answer.visibility = if (ans.isEmpty()) GONE else VISIBLE
         if (ans.isNotEmpty()) {
             answer.show(Md.render(ans, m.search, live) { r -> act.openSource(r) })
-            if (live && !answered) { answered = true; answer.alpha = 0f; answer.translationY = context.fdp(12f); answer.animate().alpha(1f).translationY(0f).setDuration(400).setInterpolator(Motion.EASE).start() }
         }
         val e = if (live) Live.error else null
         err.visibility = if (e != null) VISIBLE else GONE; if (e != null) err.text = e
@@ -251,7 +248,7 @@ class AssistRow(ctx: Context, private val act: RowActions) : LinearLayout(ctx) {
         if (live && e != null) meta.addView(actButton(context, "redo", "Retry") { _, _ -> Live.onRetry?.invoke() })
         else if (!live) {
             if (m.tps != null && m.tokens != null) meta.addView(text(context, "${fmtTps(m.tps!!)} tok/s · ${m.tokens} tokens${if (m.shown != null) " · translated" else ""}", 13f, Pal.FAINT).apply { setPadding(context.px(2f), 0, 0, 0) }, LayoutParams(WRAP, WRAP).apply { rightMargin = context.px(8f) })
-            meta.addView(actButton(context, "copy", "Copy") { b, ico -> act.copy(m.shown ?: Md.answerOf(m.content)) { ico.setIcon("check"); ico.tint = Pal.TEXT; popIcon(ico); b.postDelayed({ ico.setIcon("copy"); ico.tint = Pal.FAINT }, 1400) } })
+            meta.addView(actButton(context, "copy", "Copy") { b, ico -> act.copy(m.shown ?: Md.answerOf(m.content)) { ico.setIcon("check"); ico.tint = Pal.TEXT; b.postDelayed({ ico.setIcon("copy"); ico.tint = Pal.FAINT }, 1400) } })
             if (isLast) meta.addView(actButton(context, "redo", "Regenerate") { _, _ -> act.regenerate() }, LinearLayout.LayoutParams(context.px(32f), context.px(32f)).apply { leftMargin = context.px(2f) })
             Play.htmlOf(m.content)?.let { page -> meta.addView(android.view.View(context), LinearLayout.LayoutParams(0, 1, 1f)); meta.addView(actButton(context, "download", "Download page") { _, _ -> Play.save(context, page) }) }
         }
@@ -259,7 +256,7 @@ class AssistRow(ctx: Context, private val act: RowActions) : LinearLayout(ctx) {
     private fun fmtTps(d: Double): String = if (d == Math.rint(d)) d.toInt().toString() else String.format(java.util.Locale.US, "%.1f", d)
 }
 
-/** .support-note: 14/16 padding, S1 with a 1px line, 18px corners, 14px text on a 1.45 line; buttons arrive one after the other */
+/** .support-note: 14/16 padding, S1 with a 1px line, 18px corners, 14px text on a 1.45 line */
 class SupportRow(ctx: Context, act: RowActions) : FrameLayout(ctx) {
     private val card = LinearLayout(ctx)
     init {
@@ -272,9 +269,6 @@ class SupportRow(ctx: Context, act: RowActions) : FrameLayout(ctx) {
         row.addView(yes, LinearLayout.LayoutParams(WRAP, WRAP)); row.addView(no, LinearLayout.LayoutParams(WRAP, WRAP).apply { leftMargin = ctx.px(6f) })
         card.addView(row, LinearLayout.LayoutParams(WRAP, WRAP).apply { topMargin = ctx.px(10f) })
         addView(card, LayoutParams(MATCH, WRAP))
-        card.alpha = 0f; card.translationY = ctx.fdp(4f); card.scaleX = 0.97f; card.scaleY = 0.97f
-        card.animate().alpha(1f).translationY(0f).scaleX(1f).scaleY(1f).setStartDelay(350).setDuration(500).setInterpolator(Motion.EASE).start()
-        for ((i, v) in listOf<View>(yes, no).withIndex()) { v.alpha = 0f; v.translationY = ctx.fdp(6f); v.animate().alpha(1f).translationY(0f).setStartDelay(600L + i * 120L).setDuration(400).setInterpolator(Motion.EASE).start() }
     }
 }
 
@@ -308,7 +302,7 @@ class MsgListView(ctx: Context) : ListView(ctx) {
 
 class MsgAdapter(private val ctx: Context, private val act: RowActions) : BaseAdapter() {
     var items: List<Msg> = emptyList(); var maxW = 0
-    val enterMsgs: MutableSet<Msg> = java.util.Collections.newSetFromMap(java.util.IdentityHashMap())
+    val enterMsgs: MutableSet<Msg> = java.util.Collections.newSetFromMap(java.util.IdentityHashMap())     // rows that Arrive the first time they are drawn
     override fun getCount() = items.size
     override fun getItem(i: Int): Any = items[i]
     override fun getItemId(i: Int): Long = System.identityHashCode(items[i]).toLong()
@@ -323,25 +317,19 @@ class MsgAdapter(private val ctx: Context, private val act: RowActions) : BaseAd
             else -> cv ?: SkelRow(ctx)
         }
         v.setPadding(side, 0, side, ctx.px(if (m.role == "support") 16f else 22f))
-        if (v.tag !== m) { v.animate().cancel(); v.alpha = 1f; v.translationY = 0f }          // a row that is being redrawn for the same message keeps its running animation
+        if (v.tag !== m) { v.animate().cancel(); v.alpha = 1f; v.translationY = 0f }          // a recycled row never carries another message's arrival
         v.tag = m
-        if (enterMsgs.remove(m)) { v.alpha = 0f; v.translationY = ctx.fdp(12f); v.animate().alpha(1f).translationY(0f).setDuration(380).setInterpolator(Motion.EASE).start() }
+        if (enterMsgs.remove(m)) Motion.arrive(v)
         return v
     }
 }
 
-/** placeholder bars while a chat's messages load: 4 bars, 18 tall, 14 apart, alternating 70% / 92% wide, with a light sweep */
+/** placeholder bars while a chat's messages load: 4 bars, 18 tall, 14 apart, alternating 70% / 92% wide; they Wait (pulse) together */
 class SkelRow(ctx: Context) : LinearLayout(ctx) {
-    private val bars = ArrayList<View>(); private var anim: ValueAnimator? = null; private var f = -1f
+    private val bars = ArrayList<View>()
     init {
-        orientation = VERTICAL; setWillNotDraw(false)
+        orientation = VERTICAL; pulse()
         for (i in 0 until 4) { val v = View(ctx).apply { background = box(Pal.S1, 9f, ctx) }; bars.add(v); addView(v, LayoutParams(0, ctx.px(18f)).apply { topMargin = if (i == 0) ctx.px(12f) else ctx.px(14f) }); v.tag = if (i % 2 == 0) 0.7f else 0.92f }
     }
     override fun onMeasure(w: Int, h: Int) { val full = MeasureSpec.getSize(w) - paddingLeft - paddingRight; for (b in bars) (b.layoutParams as LayoutParams).width = (full * (b.tag as Float)).toInt(); super.onMeasure(w, h) }
-    override fun onAttachedToWindow() { super.onAttachedToWindow(); anim = ValueAnimator.ofFloat(-1f, 1f).apply { duration = 1300; repeatCount = ValueAnimator.INFINITE; interpolator = Motion.SOFT; addUpdateListener { f = it.animatedValue as Float; invalidate() }; start() } }
-    override fun onDetachedFromWindow() { anim?.cancel(); super.onDetachedFromWindow() }
-    override fun dispatchDraw(c: Canvas) {
-        super.dispatchDraw(c); val p = Paint(Paint.ANTI_ALIAS_FLAG)
-        for (b in bars) { val x = b.left + f * b.width; p.shader = LinearGradient(x, 0f, x + b.width, 0f, intArrayOf(0, 0x0FFFFFFF, 0), null, Shader.TileMode.CLAMP); c.drawRoundRect(b.left.toFloat(), b.top.toFloat(), b.right.toFloat(), b.bottom.toFloat(), context.fdp(9f), context.fdp(9f), p) }
-    }
 }

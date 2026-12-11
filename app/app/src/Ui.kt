@@ -2,6 +2,7 @@ package com.xenonlm.app
 
 import android.app.Activity
 import android.content.Context
+import android.content.res.Configuration
 import android.os.Build
 import android.view.WindowInsetsController
 import android.view.WindowManager
@@ -14,20 +15,42 @@ import android.graphics.drawable.GradientDrawable
 import android.graphics.drawable.StateListDrawable
 import android.view.View
 
-/** The same colours as the website, so every native screen matches it. */
+/** The same colours as the website. Light unless the Appearance setting says Dark, or Device (then the phone decides). Each activity calls init() before it builds views. */
 object Pal {
-    val BG = Color.BLACK
-    val S1 = Color.parseColor("#141416")
-    val S2 = Color.parseColor("#1C1C1F")
-    val S3 = Color.parseColor("#26262A")
-    val TEXT = Color.parseColor("#F4F4F5")
-    val MUTED = Color.parseColor("#8B8B93")
-    val FAINT = Color.parseColor("#55555C")
-    val RAISE = Color.parseColor("#0C0C0D")
-    val LINE = Color.parseColor("#1F1F22")
-    val LINE_HI = Color.parseColor("#303035")
-    val DANGER = Color.parseColor("#FF5A5F")
-    val INK = Color.BLACK
+    const val LIGHT = "light"; const val DARK = "dark"; const val DEVICE = "device"
+    var dark = false; private set
+    private fun prefs(ctx: Context) = ctx.applicationContext.getSharedPreferences("xenon_prefs", Context.MODE_PRIVATE)
+    fun night(ctx: Context) = (ctx.resources.configuration.uiMode and Configuration.UI_MODE_NIGHT_MASK) == Configuration.UI_MODE_NIGHT_YES
+    /** the Appearance setting; anything unknown reads as Light */
+    fun choice(ctx: Context): String = prefs(ctx).getString("theme", null).takeIf { it == DARK || it == DEVICE } ?: LIGHT
+    fun want(ctx: Context) = when (choice(ctx)) { DARK -> true; DEVICE -> night(ctx); else -> false }
+    fun init(ctx: Context) { tellSystem(ctx); dark = want(ctx) }
+    fun choose(ctx: Context, v: String) { prefs(ctx).edit().putString("theme", if (v == DARK || v == DEVICE) v else LIGHT).apply(); tellSystem(ctx) }
+    /** Android 12+: hand the choice to the system as well, so the launch screen opens in the same colours (Device clears the override). Only when it changed. */
+    private fun tellSystem(ctx: Context) {
+        if (Build.VERSION.SDK_INT < 31) return
+        val c = choice(ctx); val p = prefs(ctx); if (p.getString("themeSys", null) == c) return
+        try {
+            (ctx.getSystemService(Context.UI_MODE_SERVICE) as android.app.UiModeManager).setApplicationNightMode(when (c) { DARK -> android.app.UiModeManager.MODE_NIGHT_YES; DEVICE -> android.app.UiModeManager.MODE_NIGHT_AUTO; else -> android.app.UiModeManager.MODE_NIGHT_NO })
+            p.edit().putString("themeSys", c).apply()
+        } catch (_: Throwable) { }
+    }
+    private fun c(light: Long, dark: Long): Int = (if (this.dark) dark else light).toInt()
+    val BG get() = c(0xFFFFFFFF, 0xFF18181B)
+    val RAISE get() = c(0xFFF8F8F9, 0xFF121214)          // sidebar, code blocks
+    val S1 get() = c(0xFFF4F4F5, 0xFF1F1F23)
+    val S2 get() = c(0xFFECECEF, 0xFF27272A)
+    val S3 get() = c(0xFFE4E4E7, 0xFF34343A)
+    val LINE get() = c(0xFFE4E4E7, 0xFF2A2A2F)
+    val LINE_HI get() = c(0xFFD4D4D8, 0xFF3F3F46)
+    val TEXT get() = c(0xFF18181B, 0xFFFAFAFA)
+    val TEXT_PRESS get() = c(0xFF3F3F46, 0xFFD4D4D8)     // a primary button while held
+    val MUTED get() = c(0xFF52525B, 0xFFA1A1AA)
+    val FAINT get() = c(0xFF6B6B74, 0xFF8B8B93)
+    val DANGER get() = c(0xFFDC2626, 0xFFF87171)
+    val INK get() = c(0xFFFFFFFF, 0xFF18181B)            // text on a TEXT-coloured fill
+    val SCRIM get() = c(0x52000000, 0x99000000)
+    val SEL get() = c(0xFFD4D4D8, 0xFF3F3F46)            // selected text
 }
 
 fun Context.dp(v: Int): Int = (v * resources.displayMetrics.density + 0.5f).toInt()
@@ -39,9 +62,9 @@ fun roundedBg(color: Int, radiusPx: Float): GradientDrawable {
     return d
 }
 
-/** rounded background that lightens while pressed */
+/** rounded background that changes while pressed: at once going in, over 120ms coming back (Change) */
 fun pressableBg(color: Int, pressed: Int, radiusPx: Float): StateListDrawable {
-    val s = StateListDrawable()
+    val s = StateListDrawable(); s.setExitFadeDuration(Motion.CHANGE.toInt())
     s.addState(intArrayOf(android.R.attr.state_pressed), roundedBg(pressed, radiusPx))
     s.addState(intArrayOf(), roundedBg(color, radiusPx))
     return s
@@ -141,15 +164,23 @@ fun Activity.edgeToEdgeWindow() {
             window.attributes = lp
         } catch (t: Throwable) { }
     } else {
-        try { window.statusBarColor = Color.BLACK; window.navigationBarColor = Color.BLACK } catch (t: Throwable) { }
+        try { window.statusBarColor = Pal.BG; window.navigationBarColor = Pal.BG } catch (t: Throwable) { }
     }
 }
 
-/** white status/navigation icons (the app is dark). Needs the window to have content, so call it after setContentView. */
-fun Activity.lightIconsOnDark() {
+/** status/navigation bar icons: dark on the light theme, white on the dark one. Needs the window to have content, so call it after setContentView. */
+fun Activity.barIcons() {
+    val light = !Pal.dark
     if (Build.VERSION.SDK_INT >= 30) {
         try {
-            window.insetsController?.setSystemBarsAppearance(0, WindowInsetsController.APPEARANCE_LIGHT_STATUS_BARS or WindowInsetsController.APPEARANCE_LIGHT_NAVIGATION_BARS)
+            val m = WindowInsetsController.APPEARANCE_LIGHT_STATUS_BARS or WindowInsetsController.APPEARANCE_LIGHT_NAVIGATION_BARS
+            window.insetsController?.setSystemBarsAppearance(if (light) m else 0, m)
+        } catch (t: Throwable) { }
+    } else {
+        try {
+            @Suppress("DEPRECATION") val m = View.SYSTEM_UI_FLAG_LIGHT_STATUS_BAR or View.SYSTEM_UI_FLAG_LIGHT_NAVIGATION_BAR
+            @Suppress("DEPRECATION") val f = window.decorView.systemUiVisibility
+            @Suppress("DEPRECATION") run { window.decorView.systemUiVisibility = if (light) f or m else f and m.inv() }
         } catch (t: Throwable) { }
     }
 }

@@ -28,8 +28,6 @@ import android.view.MotionEvent
 import android.view.View
 import android.view.ViewGroup
 import android.view.WindowInsets
-import android.view.animation.AccelerateInterpolator
-import android.view.animation.DecelerateInterpolator
 import android.view.inputmethod.EditorInfo
 import android.view.inputmethod.InputMethodManager
 import android.widget.AbsListView
@@ -106,11 +104,12 @@ class FilePickerActivity : Activity() {
     // ------------------------------------------------------------------ lifecycle
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
+        Pal.init(this)
         edgeToEdgeWindow()
         baseTitle = intent.getStringExtra("title") ?: "Upload a file"
         allowed = parseAccept(intent.getStringArrayExtra("accept") ?: emptyArray())
         buildUi()
-        lightIconsOnDark()
+        barIcons()
         overridePendingTransition(0, 0)
     }
 
@@ -358,14 +357,10 @@ class FilePickerActivity : Activity() {
         try { worker.execute { recompute(anim) } } catch (e: Exception) { }
     }
 
+    /** a new folder level starts at the top (it swaps in place, no slide) */
     private fun animateList(anim: Int) {
         if (anim == 0) return
-        list.animate().cancel()
-        val d = dpf(26)
-        list.alpha = 0f
-        list.translationX = when (anim) { 1 -> d; -1 -> -d; else -> 0f }
         list.setSelection(0)
-        list.animate().alpha(1f).translationX(0f).setDuration(200).setInterpolator(DecelerateInterpolator(1.6f)).start()
     }
 
     private fun dpf(v: Int): Float = v * resources.displayMetrics.density
@@ -396,8 +391,8 @@ class FilePickerActivity : Activity() {
         closing = true
         setResult(if (ok) RESULT_OK else RESULT_CANCELED, data)
         (getSystemService(INPUT_METHOD_SERVICE) as InputMethodManager).hideSoftInputFromWindow(search.windowToken, 0)
-        scrim.animate().alpha(0f).setDuration(200).start()
-        sheet.animate().translationY(sheet.height.toFloat() + padB + dpf(24)).setDuration(220).setInterpolator(AccelerateInterpolator(1.4f))
+        scrim.animate().alpha(0f).setDuration(Motion.MOVE).setInterpolator(Motion.CURVE).start()                 // Move: the sheet you can drag slides back to its edge
+        sheet.animate().translationY(sheet.height.toFloat() + padB + dpf(24)).setDuration(Motion.MOVE).setInterpolator(Motion.CURVE)
             .setListener(object : AnimatorListenerAdapter() {
                 override fun onAnimationEnd(a: Animator) { finish() }
             }).start()
@@ -420,7 +415,7 @@ class FilePickerActivity : Activity() {
         root.setBackgroundColor(Color.TRANSPARENT)
 
         scrim = View(this)
-        scrim.setBackgroundColor(Color.parseColor("#99000000"))
+        scrim.setBackgroundColor(Pal.SCRIM)
         scrim.alpha = 0f
         scrim.setOnClickListener { dismiss(false, null) }
         root.addView(scrim, FrameLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.MATCH_PARENT))
@@ -428,9 +423,9 @@ class FilePickerActivity : Activity() {
         sheet = LinearLayout(this)
         sheet.orientation = LinearLayout.VERTICAL
         val bg = GradientDrawable()
-        bg.setColor(Color.parseColor("#0B0B0C"))
+        bg.setColor(Pal.BG)
         bg.cornerRadius = dpf(30)
-        bg.setStroke(dp(1), Pal.S3)
+        bg.setStroke(dp(1), Pal.LINE)
         sheet.background = bg
         sheet.clipToOutline = true
         sheet.isClickable = true
@@ -589,9 +584,9 @@ class FilePickerActivity : Activity() {
         pbtn.text = "Open settings"
         pbtn.isAllCaps = false
         pbtn.setTextSize(TypedValue.COMPLEX_UNIT_SP, 16f)
-        pbtn.setTextColor(Color.BLACK)
+        pbtn.setTextColor(Pal.INK)
         pbtn.stateListAnimator = null
-        pbtn.background = pressableBg(Pal.TEXT, Color.parseColor("#D4D4D8"), dp(100).toFloat())
+        pbtn.background = pressableBg(Pal.TEXT, Pal.TEXT_PRESS, dp(12).toFloat())
         pbtn.setPadding(dp(32), 0, dp(32), 0)
         pbtn.setOnClickListener { askAccess() }
         permBox.addView(pt)
@@ -627,8 +622,8 @@ class FilePickerActivity : Activity() {
             sheet.post {
                 sheet.translationY = sheet.height.toFloat() + padB + dpf(24)
                 sheet.visibility = View.VISIBLE
-                sheet.animate().translationY(0f).setDuration(300).setInterpolator(DecelerateInterpolator(1.8f)).start()
-                scrim.animate().alpha(1f).setDuration(260).start()
+                sheet.animate().translationY(0f).setDuration(Motion.MOVE).setInterpolator(Motion.CURVE).start()
+                scrim.animate().alpha(1f).setDuration(Motion.MOVE).setInterpolator(Motion.CURVE).start()
             }
         }
     }
@@ -652,8 +647,8 @@ class FilePickerActivity : Activity() {
                     dragging = false
                     if (sheet.translationY > sheet.height * 0.25f) dismiss(false, null)
                     else {
-                        sheet.animate().translationY(0f).setDuration(200).setInterpolator(DecelerateInterpolator()).start()
-                        scrim.animate().alpha(1f).setDuration(200).start()
+                        sheet.animate().translationY(0f).setDuration(Motion.MOVE).setInterpolator(Motion.CURVE).start()
+                        scrim.animate().alpha(1f).setDuration(Motion.MOVE).setInterpolator(Motion.CURVE).start()
                     }
                     true
                 }
