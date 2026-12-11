@@ -105,12 +105,12 @@ class Recorder {
     fun cancel() { running = false; try { rec?.stop() } catch (_: Throwable) {}; try { rec?.release() } catch (_: Throwable) {}; rec = null }
 }
 
-/** Live talk's ear: waits until someone speaks (12 dB over the room for about 0.13 s), keeps listening until they stop (0.8 s back near the room),
- *  then hands that stretch back as a WAV, with 0.3 s from just before the first word. The level (0..1) is for the circle on screen. Callbacks come on the audio thread. */
+/** Live talk's ear. It learns the room from the quietest fifth of the last 3 seconds (so an air conditioner or a fan counts as silence),
+ *  starts a turn when the voice is 10 dB over that for about 0.1 s, and ends it by itself once the voice falls back for 0.65 s:
+ *  "back" means under a line a third of the way from the room to how loud you were speaking, so a loud room or a soft voice both work.
+ *  The turn comes back as a WAV with 0.3 s from just before the first word. Level (0..1) is for the circle. Callbacks come on the audio thread. */
 class VoiceGate(private val onLevel: (Float) -> Unit, private val onUtterance: (ByteArray) -> Unit) {
     @Volatile private var running = false
-    /** tap the circle while talking: end the turn now instead of waiting for the pause */
-    @Volatile var finishNow = false
     @Suppress("MissingPermission")
     fun start(): Boolean {
         val rate = Recorder.RATE; val min = AudioRecord.getMinBufferSize(rate, AudioFormat.CHANNEL_IN_MONO, AudioFormat.ENCODING_PCM_16BIT)
@@ -118,25 +118,32 @@ class VoiceGate(private val onLevel: (Float) -> Unit, private val onUtterance: (
         if (r.state != AudioRecord.STATE_INITIALIZED) { r.release(); return false }
         running = true; try { r.startRecording() } catch (_: Throwable) { r.release(); running = false; return false }
         Thread {
-            val buf = ShortArray(512); val floor = Floor(); val pre = ArrayDeque<ByteArray>(); val out = ByteArrayOutputStream()
-            var loud = 0; var quiet = 0; var voiced = 0; var talking = false; var shown = 0f; var frame = 0
+            val buf = ShortArray(512); val pre = ArrayDeque<ByteArray>(); val out = ByteArrayOutputStream()
+            val hist = FloatArray(94); val sorted = FloatArray(94); var hn = 0; var room = -60f
+            var smooth = 1e-7; var loud = 0; var quiet = 0; var voiced = 0; var talking = false; var speech = -40f; var shown = 0f; var frame = 0
             val maxFrames = 30 * rate / 512
             try {
                 while (running) {
                     val n = r.read(buf, 0, 512); if (n <= 0) continue
-                    val bytes = ByteArray(n * 2); for (i in 0 until n) { bytes[i * 2] = (buf[i].toInt() and 255).toByte(); bytes[i * 2 + 1] = (buf[i].toInt() shr 8).toByte() }
-                    val d = floor.level(buf, n); val up = if (talking) d - floor.db else floor.above(d)          // a voice never lifts the room's level
-                    val t = ((up - 6f) / 24f).coerceIn(0f, 1f); shown += (t - shown) * (if (t > shown) 0.5f else 0.15f); if (frame++ % 2 == 0) onLevel(shown)
+                    val bytes = ByteArray(n * 2); var pow = 0.0
+                    for (i in 0 until n) { val x = buf[i]; bytes[i * 2] = (x.toInt() and 255).toByte(); bytes[i * 2 + 1] = (x.toInt() shr 8).toByte(); val f = x / 32768.0; pow += f * f }
+                    pow /= Math.max(1, n); smooth = smooth * 0.6 + pow * 0.4
+                    val d = (10 * Math.log10(pow + 1e-12)).toFloat(); val sm = (10 * Math.log10(smooth + 1e-12)).toFloat()
+                    hist[hn % 94] = d; hn++
+                    if (frame % 4 == 0) { val k = Math.min(hn, 94); System.arraycopy(hist, 0, sorted, 0, k); java.util.Arrays.sort(sorted, 0, k); room = sorted[(k * 0.2f).toInt()].coerceIn(-90f, -25f) }
+                    val t = ((sm - room - 4f) / 26f).coerceIn(0f, 1f); shown += (t - shown) * (if (t > shown) 0.5f else 0.15f); if (frame++ % 2 == 0) onLevel(shown)
                     if (!talking) {
                         pre.addLast(bytes); if (pre.size > 10) pre.removeFirst()
-                        loud = if (up > 12f && d > -55f) loud + 1 else 0
-                        if (loud >= 4) { talking = true; quiet = 0; voiced = 0; out.reset(); for (p in pre) out.write(p); pre.clear() }
+                        loud = if (sm > room + 10f && sm > -55f && hn > 8) loud + 1 else 0
+                        if (loud >= 3) { talking = true; quiet = 0; voiced = 0; speech = sm; out.reset(); for (p in pre) out.write(p); pre.clear() }
                     } else {
                         out.write(bytes); voiced++
-                        quiet = if (up < 8f) quiet + 1 else 0
-                        if (quiet >= 25 || voiced >= maxFrames || finishNow) {
-                            talking = false; finishNow = false; loud = 0
-                            if (voiced - quiet >= 8) { running = false; onUtterance(Wav.encode(out.toByteArray())) }      // at least a quarter second of voice, or it was a cough
+                        if (sm > room + 10f) speech = speech * 0.9f + sm * 0.1f
+                        val line = room + Math.max(6f, 0.35f * (speech - room))
+                        quiet = if (sm < line) quiet + 1 else 0
+                        if (quiet >= 20 || voiced >= maxFrames) {
+                            talking = false; loud = 0
+                            if (voiced - quiet >= 8) { running = false; onUtterance(Wav.encode(out.toByteArray())) }      // a quarter second of voice at least, or it was a cough
                         }
                     }
                 }

@@ -159,7 +159,7 @@ class MainView(private val ctx: Context, private val pf: Platform) : Shell(ctx),
         loadChats { ok -> if (ok && App.chatId != null && !App.busy && !App.generating) syncMessages(App.chatId!!, null, hadCache = true) { ok2 -> netBanner(if (ok2) null else offlineMsg()) } else netBanner(if (ok) null else offlineMsg()) }
     }
     fun onResume() { if (System.currentTimeMillis() - lastSync > 20000 && Session.signedIn) refreshAll(); backFromAway() }
-    fun onPause() { talk?.close(); Prefs.set("spotChat", App.chatId); App.touch() }
+    fun onPause() { talk?.close(); hush(); Prefs.set("spotChat", App.chatId); App.touch() }
     private fun backFromAway() {
         val idle = System.currentTimeMillis() - Prefs.long("active") > 10 * 60 * 1000
         if (idle && !App.busy && !App.generating && App.editing == null && !composer.recording && (App.chatId != null || App.messages.isNotEmpty())) newChat()
@@ -176,14 +176,14 @@ class MainView(private val ctx: Context, private val pf: Platform) : Shell(ctx),
     private fun dropFailed() { val m = Live.msg; if (m != null && Live.error != null) { App.messages.remove(m); Live.clear() } }
     private fun removeSupport() { App.messages.removeAll { it.role == "support" } }
     override fun newChat() {
-        if (composer.recording) finishRec(false)
+        hush(); if (composer.recording) finishRec(false)
         dropFailed(); removeSupport(); if (App.editing != null) stopEdit()
         App.chatId = null; App.messages = ArrayList(); clearFile(); refreshList(); setFull(false); sidebar.render(); close(); restoreDraft(); list.toBottom(); Motion.arrive(list)
     }
     override fun open(id: String) { close(); openChat(id) }
     private fun openChat(id: String) {
         if (App.busy) { close(); Toaster.show("Xenon is still replying"); return }
-        if (composer.recording) finishRec(false)
+        hush(); if (composer.recording) finishRec(false)
         dropFailed(); removeSupport(); if (App.editing != null) stopEdit()
         App.chatId = id; clearFile(); close(); sidebar.render(); restoreDraft(); setFull(App.chat(id)?.status == "full")
         App.messages = arrayListOf(Msg(null, "skel", "")); refreshList(); list.toBottom(); Motion.arrive(list)
@@ -311,23 +311,38 @@ class MainView(private val ctx: Context, private val pf: Platform) : Shell(ctx),
     }
 
     // ---- Live talk: a full page that listens, asks in this chat, and speaks the answer
-    private var talk: Talk? = null; private var talkCb: ((String?) -> Unit)? = null
+    private var talk: Talk? = null; private var talkCb: ((String?) -> Unit)? = null; private var talkPart: ((String) -> Unit)? = null
     private fun startTalk() {
         if (talk != null) return
         if (App.generating || App.busy) return Toaster.show("Wait for this reply to finish")
         if (App.editing != null) return Toaster.show("Finish editing first")
         Perm.ask(Host.act, Manifest.permission.RECORD_AUDIO) { ok ->
             if (!ok) return@ask Toaster.show("Allow the microphone to talk")
-            hideKeyboard(); talk = Talk(ctx, { t, cb -> talkSend(t, cb) }) { talk = null; talkCb = null }.also { it.open() }
+            hush(); hideKeyboard(); talk = Talk(ctx, { t, part, cb -> talkSend(t, part, cb) }) { talk = null; talkCb = null; talkPart = null }.also { it.open() }
         }
     }
     /** a spoken turn goes in like a typed one (same chat, same saving); spoken text is already English, so no language check */
-    private fun talkSend(t: String, cb: (String?) -> Unit) {
+    private fun talkSend(t: String, part: (String) -> Unit, cb: (String?) -> Unit) {
         if (App.busy || App.generating || App.editing != null) return cb(null)
-        talkCb = cb; langOk = t; composer.setText(t); send()
+        talkCb = cb; talkPart = part; langOk = t; composer.setText(t); send()
         if (!App.busy) talkDone(null)
     }
-    private fun talkDone(answer: String?) { val cb = talkCb ?: return; talkCb = null; cb(answer) }
+    /** the reply so far goes to Live talk as it grows, so he starts speaking after his first sentence instead of after his last */
+    private fun talkDelta(content: String) { talkPart?.invoke(Md.split(content, true).answer) }
+    private fun talkDone(answer: String?) { val cb = talkCb ?: return; talkCb = null; talkPart = null; cb(answer) }
+
+    // ---- Read aloud: one reply at a time; tapping the same one again stops it
+    private var say: Speaker? = null; private var sayMsg: Msg? = null; private var sayIco: Ico? = null
+    override fun speaking(m: Msg) = sayMsg === m
+    override fun speak(m: Msg, ico: Ico) {
+        val was = sayMsg; hush(); if (was === m) return
+        val text = m.shown ?: Md.answerOf(m.content)
+        val sp = Speaker(ctx); say = sp; sayMsg = m; sayIco = ico; ico.setIcon("stop")
+        sp.onEnd = { e -> if (say === sp) { hush(); if (e != null) Toaster.show(e) } }
+        sp.feed(text, true)
+    }
+    private fun hush() { val sp = say; say = null; sayMsg = null; val ic = sayIco; sayIco = null; sp?.stop()
+        if (ic != null) { if (ic.isAttachedToWindow) ic.setIcon("speaker") else refreshList() } }   // its row was rebuilt meanwhile: redraw so no stale stop icon stays
 
     // ================================================================ sending
     private var langOk: String? = null
@@ -387,7 +402,7 @@ class MainView(private val ctx: Context, private val pf: Platform) : Shell(ctx),
     private fun onEvent(r: Run, cid: String, ev: JSONObject) {
         val m = r.m
         when (ev.optString("t")) {
-            "delta" -> { if (Live.t0 == 0L) Live.t0 = System.currentTimeMillis(); m.content += ev.optString("v"); scheduleRender() }
+            "delta" -> { if (Live.t0 == 0L) Live.t0 = System.currentTimeMillis(); m.content += ev.optString("v"); scheduleRender(); if (talkPart != null) talkDelta(m.content) }
             "status" -> { val v = ev.optString("v"); if (v.isNotEmpty()) Live.status = v else { m.content = ""; Live.status = null }; scheduleRender() }
             "done" -> {
                 r.finished = true; ev.optJSONObject("search")?.let { m.search = it }
@@ -410,7 +425,7 @@ class MainView(private val ctx: Context, private val pf: Platform) : Shell(ctx),
         Cache.saveMessages(cid, App.messages); App.touch()
         val answer = Md.answerOf(m.content).replace(Regex("\\s+"), " ").trim().take(300)
         pf.notifyReply(cid, App.chat(cid)?.title ?: "Xenon", answer, pf.foreground() && App.chatId == cid)
-        maybeSupport(cid); syncSend(); talkDone(Md.answerOf(m.content))
+        maybeSupport(cid); syncSend(); talkDone(Md.split(m.content, false).answer)
     }
     private fun fail(r: Run, e: Throwable) { if (r.finished) return; r.finished = true; Live.error = Fmt.friendly(e); App.busy = false; setGenerating(false); refreshList(); syncSend(); talkDone(null) }
     private fun endRun() { App.busy = false; setGenerating(false); syncSend() }

@@ -4,11 +4,6 @@ import android.animation.ValueAnimator
 import android.content.Context
 import android.graphics.Canvas
 import android.graphics.Paint
-import android.media.AudioAttributes
-import android.media.AudioFocusRequest
-import android.media.AudioManager
-import android.media.MediaPlayer
-import android.media.audiofx.Visualizer
 import android.text.TextUtils
 import android.util.Base64
 import android.view.Gravity
@@ -16,143 +11,86 @@ import android.view.View
 import android.widget.FrameLayout
 import android.widget.LinearLayout
 import org.json.JSONObject
-import java.io.File
 
-/** the Live talk circle: a quiet S1 disc with an S3 core that grows with the voice (yours while listening, his while speaking); it Waits while he thinks */
+/** the Live talk circle: an S1 halo that breathes with the voice, an S2 disc with a 1px edge, and a core that grows with whoever is talking.
+ *  It eases toward each new level every frame, so it moves smoothly however unevenly the levels arrive. */
 class Orb(ctx: Context) : View(ctx) {
-    private val p = Paint(Paint.ANTI_ALIAS_FLAG); private var lv = 0f
-    fun level(v: Float) { if (Math.abs(v - lv) > 0.004f) { lv = v; invalidate() } }
+    private val p = Paint(Paint.ANTI_ALIAS_FLAG); private var target = 0f; private var lv = 0f
+    var coreAlpha = 1f; set(v) { field = v; invalidate() }
+    fun level(v: Float) { target = v.coerceIn(0f, 1f); postInvalidateOnAnimation() }
     override fun onDraw(c: Canvas) {
-        val r = Math.min(width, height) / 2f; val cx = width / 2f; val cy = height / 2f; val sw = context.fdp(1f)
-        p.style = Paint.Style.FILL; p.color = Pal.S1; c.drawCircle(cx, cy, r, p)
-        p.style = Paint.Style.STROKE; p.strokeWidth = sw; p.color = Pal.LINE_HI; c.drawCircle(cx, cy, r - sw / 2f, p)
-        p.style = Paint.Style.FILL; p.color = Pal.S3; c.drawCircle(cx, cy, r * (0.34f + 0.56f * lv), p)
+        lv += (target - lv) * 0.25f; if (Math.abs(target - lv) > 0.002f) postInvalidateOnAnimation() else lv = target
+        val r = Math.min(width, height) / 2f; val cx = width / 2f; val cy = height / 2f; val sw = context.fdp(1f); val disc = r * 0.7f
+        p.style = Paint.Style.FILL; p.color = Pal.S1; c.drawCircle(cx, cy, disc + (r - disc) * (0.25f + 0.75f * lv), p)
+        p.color = Pal.S2; c.drawCircle(cx, cy, disc, p)
+        p.style = Paint.Style.STROKE; p.strokeWidth = sw; p.color = Pal.LINE_HI; c.drawCircle(cx, cy, disc - sw / 2f, p)
+        p.style = Paint.Style.FILL; p.color = Pal.LINE_HI; p.alpha = (255 * coreAlpha).toInt(); c.drawCircle(cx, cy, disc * (0.3f + 0.55f * lv), p); p.alpha = 255
     }
 }
 
-/** Live talk: listen until you pause, turn it into text, ask Xenon in the open chat (so the talk is saved like any chat),
- *  then speak his answer with the server's voice, a sentence or two at a time (the next one is fetched while this one plays), and listen again.
- *  The mic is off while he speaks; tap the circle to cut in, or to end your turn early. */
-class Talk(private val ctx: Context, private val ask: (String, (String?) -> Unit) -> Unit, private val onEnd: () -> Unit) {
+/** Live talk: it listens, notices by itself when you stop, turns that into text and asks Xenon in the open chat (so the talk is saved like any chat).
+ *  His answer is spoken while he is still writing it: the first words play as soon as the first sentence exists. Then it listens again.
+ *  Tap the circle to interrupt him. Mute stops listening until you tap it again. */
+class Talk(private val ctx: Context, private val ask: (String, (String) -> Unit, (String?) -> Unit) -> Unit, private val onEnd: () -> Unit) {
     private val page = Page("Live talk", scroll = false)
     private val orb = Orb(ctx)
-    private val status = text(ctx, "", 17f, Pal.TEXT, weight = 600).apply { gravity = Gravity.CENTER }
-    private val line = text(ctx, "", 14.5f, Pal.MUTED, lh = 1.45f).apply { gravity = Gravity.CENTER; maxLines = 4; ellipsize = TextUtils.TruncateAt.END }
-    private var ear: VoiceGate? = null; private var player: MediaPlayer? = null; private var viz: Visualizer? = null; private var wait: ValueAnimator? = null
-    private var turn = 0; private var closed = false; private var speaking = false; private var listening = false
-    private val audio = ctx.getSystemService(Context.AUDIO_SERVICE) as AudioManager
-    private val attrs = AudioAttributes.Builder().setUsage(AudioAttributes.USAGE_ASSISTANT).setContentType(AudioAttributes.CONTENT_TYPE_SPEECH).build()
-    private val focus = AudioFocusRequest.Builder(AudioManager.AUDIOFOCUS_GAIN_TRANSIENT_MAY_DUCK).setAudioAttributes(attrs).build()
+    private val state = text(ctx, "", 12.5f, Pal.FAINT, weight = 650, ls = 0.6f).apply { gravity = Gravity.CENTER }
+    private val caption = text(ctx, "", 18f, Pal.TEXT, lh = 1.45f).apply { gravity = Gravity.CENTER; maxLines = 5; ellipsize = TextUtils.TruncateAt.START }
+    private val muteBtn = roundIcon(ctx, "mic", 56, 24, Pal.TEXT, android.graphics.Color.TRANSPARENT, Pal.S1, 2f)
+    private val muteLabel = text(ctx, "Mute", 12.5f, Pal.MUTED).apply { gravity = Gravity.CENTER }
+    private var ear: VoiceGate? = null; private var voice: Speaker? = null; private var wait: ValueAnimator? = null
+    private var turn = 0; private var closed = false; private var muted = false
 
     fun open() {
         val box = FrameLayout(ctx); box.keepScreenOn = true
         val col = LinearLayout(ctx).apply { orientation = LinearLayout.VERTICAL; gravity = Gravity.CENTER_HORIZONTAL }
-        col.addView(orb, LinearLayout.LayoutParams(ctx.px(180f), ctx.px(180f)))
-        col.addView(status, lp(MATCH, WRAP).apply { topMargin = ctx.px(32f) }); col.addView(line, lp(MATCH, WRAP).apply { topMargin = ctx.px(8f) })
-        box.addView(col, FrameLayout.LayoutParams(MATCH, WRAP, Gravity.CENTER).apply { leftMargin = ctx.px(32f); rightMargin = ctx.px(32f); bottomMargin = ctx.px(56f) })
-        val end = button(ctx, "End"); end.setOnClickListener { page.close() }
-        box.addView(end, FrameLayout.LayoutParams(ctx.px(160f), WRAP, Gravity.BOTTOM or Gravity.CENTER_HORIZONTAL).apply { bottomMargin = ctx.px(28f) })
-        orb.isClickable = true; orb.setOnClickListener { tapOrb() }
+        col.addView(orb, LinearLayout.LayoutParams(ctx.px(232f), ctx.px(232f)))
+        col.addView(state, lp(MATCH, WRAP).apply { topMargin = ctx.px(28f) })
+        col.addView(caption, lp(MATCH, WRAP).apply { topMargin = ctx.px(10f) })
+        box.addView(col, FrameLayout.LayoutParams(MATCH, WRAP, Gravity.CENTER).apply { leftMargin = ctx.px(28f); rightMargin = ctx.px(28f); bottomMargin = ctx.px(96f) })
+        val bar = LinearLayout(ctx).apply { orientation = LinearLayout.HORIZONTAL; gravity = Gravity.CENTER }
+        fun control(b: View, l: View) = LinearLayout(ctx).apply { orientation = LinearLayout.VERTICAL; gravity = Gravity.CENTER_HORIZONTAL; addView(b, LinearLayout.LayoutParams(ctx.px(56f), ctx.px(56f))); addView(l, lp(WRAP, WRAP).apply { topMargin = ctx.px(8f) }) }
+        val endBtn = roundIcon(ctx, "x", 56, 24, Pal.DANGER, android.graphics.Color.TRANSPARENT, Pal.S1, 2f).apply { contentDescription = "End"; setOnClickListener { page.close() } }
+        muteBtn.contentDescription = "Mute"; muteBtn.setOnClickListener { toggleMute() }
+        bar.addView(control(muteBtn, muteLabel), lp(ctx.px(96f), WRAP)); bar.addView(control(endBtn, text(ctx, "End", 12.5f, Pal.MUTED)), lp(ctx.px(96f), WRAP).apply { leftMargin = ctx.px(40f) })
+        box.addView(bar, FrameLayout.LayoutParams(MATCH, WRAP, Gravity.BOTTOM).apply { bottomMargin = ctx.px(28f) })
+        orb.isClickable = true; orb.setOnClickListener { if (voice != null) listen() }       // interrupt him
         page.fill(box); page.onClose = { shutDown() }; page.show()
         listen()
     }
     fun close() = page.close()
 
-    private fun say(s: String, l: String) { status.text = s; line.text = l; orb.contentDescription = s }
-    private fun waiting(on: Boolean) { wait?.cancel(); wait = null; orb.alpha = 1f; if (on) { orb.level(0f); wait = Motion.pulse { orb.alpha = it } } }
+    private fun show(st: String, words: String, his: Boolean = false) { state.text = st.uppercase(); caption.text = words; caption.setTextColor(if (his) Pal.TEXT else Pal.MUTED); orb.contentDescription = st }
+    private fun waiting(on: Boolean) { wait?.cancel(); wait = null; orb.coreAlpha = 1f; if (on) { orb.level(0f); wait = Motion.pulse { orb.coreAlpha = it } } }
 
     private fun listen(note: String = "") {
-        if (closed) return; val my = ++turn; stopVoice(); waiting(false); orb.level(0f); release()
-        say("Listening", note.ifEmpty { "Talk whenever you're ready" })
+        if (closed) return; val my = ++turn; quiet(); waiting(false); orb.level(0f)
+        if (muted) return show("Muted", note.ifEmpty { "Tap the mic when you want to talk" })
+        show("Listening", note)
         val g = VoiceGate({ lv -> Bg.ui { if (my == turn) orb.level(lv) } }, { wav -> Bg.ui { if (my == turn) heard(wav) } })
-        if (!g.start()) { say("The microphone isn't free", "Close other apps that use it, then try again"); return }
-        ear = g; listening = true
+        if (!g.start()) return show("Mic busy", "Another app is using the microphone")
+        ear = g
     }
     private fun heard(wav: ByteArray) {
-        if (closed) return; listening = false; ear = null; val my = ++turn; say("Thinking", ""); waiting(true)
+        if (closed) return; ear = null; val my = ++turn; show("Answering", ""); waiting(true)
         Bg.run({ val j = JSONObject(Api.transcribe(Base64.encodeToString(wav, Base64.NO_WRAP), "dictation")); if (j.has("error")) throw Exception(j.getString("error")); j.optString("text").trim() }) { r ->
             if (my != turn || closed) return@run
             r.onFailure { listen(Fmt.friendly(it)) }.onSuccess { t ->
-                if (t.isEmpty()) listen("Didn't catch that. Say it again?")
-                else { line.text = "“$t”"; ask(t) { reply -> if (my == turn && !closed) answer(reply) } }
+                if (t.isEmpty()) return@onSuccess listen("Didn't catch that. Say it again?")
+                show("Answering", "“$t”")
+                val sp = Speaker(ctx); voice = sp
+                sp.onStart = { if (my == turn) { waiting(false); show("Speaking", "", his = true) } }
+                sp.onPart = { w -> if (my == turn) show("Speaking", w, his = true) }
+                sp.onLevel = { lv -> if (my == turn) orb.level(lv) }
+                sp.onEnd = { e -> if (voice === sp) { voice = null; if (my == turn) listen(e ?: "") } }
+                ask(t, { full -> if (my == turn) sp.feed(full, false) }) { full -> if (my == turn) { if (full == null) { voice = null; sp.stop(); listen("Couldn't get a reply. Say it again?") } else sp.feed(full, true) } }
             }
         }
     }
-    private fun answer(reply: String?) {
-        if (reply == null) return listen("Couldn't get a reply. Say it again?")
-        val parts = chunks(reply); if (parts.isEmpty()) return listen("His answer is in the chat")
-        val my = ++turn; val files = arrayOfNulls<File>(parts.size); val ready = BooleanArray(parts.size); var err: String? = null; var next = 0
-        lateinit var step: () -> Unit
-        step = {
-            if (my == turn && !closed && !speaking) {
-                while (next < parts.size && ready[next] && files[next] == null) next++                       // a part that couldn't be voiced is skipped
-                if (next >= parts.size) listen(err ?: "")
-                else files[next]?.let { f -> speaking = true; waiting(false); say("Speaking", "Tap the circle to cut in"); play(f) { speaking = false; f.delete(); next++; step() } }
-            }
-        }
-        Thread {
-            for (i in parts.indices) {
-                if (my != turn || closed) break
-                var f: File? = null
-                try { val j = JSONObject(Api.speak(parts[i])); if (j.has("error")) throw Exception(j.getString("error")); val a = j.optString("audio"); if (a.isNotEmpty()) f = File(ctx.cacheDir, "talk-$my-$i.ogg").also { it.writeBytes(Base64.decode(a, Base64.DEFAULT)) } }
-                catch (e: Throwable) { err = Fmt.friendly(e) }
-                Bg.ui { files[i] = f; ready[i] = true; if (my == turn) step() else f?.delete() }
-            }
-        }.apply { isDaemon = true }.start()
+    private fun toggleMute() {
+        muted = !muted; (muteBtn.tag as Ico).setIcon(if (muted) "mic-off" else "mic"); muteLabel.text = if (muted) "Unmute" else "Mute"; muteBtn.contentDescription = muteLabel.text
+        if (voice == null) listen()                                                         // while he speaks it only changes what happens after
     }
-    /** short first part (so he starts talking sooner), then up to ~260 characters per part, split at sentence ends */
-    private fun chunks(t: String): List<String> {
-        val clean = t.replace(Regex("```[\\s\\S]*?(```|$)"), " ").replace(Regex("\\s+"), " ").trim()
-        val out = ArrayList<String>(); val cur = StringBuilder()
-        for (s in clean.split(Regex("(?<=[.!?…])\\s+"))) {
-            if (s.isBlank()) continue
-            val limit = if (out.isEmpty()) 120 else 260
-            if (cur.isNotEmpty() && cur.length + s.length + 1 > limit) { out.add(cur.toString()); cur.setLength(0) }
-            if (cur.isNotEmpty()) cur.append(' '); cur.append(s.take(480))
-        }
-        if (cur.isNotEmpty()) out.add(cur.toString())
-        return out.filter { p -> p.any { it.isLetterOrDigit() } }
-    }
-
-    private fun play(f: File, done: () -> Unit) {
-        release(); val mp = MediaPlayer(); player = mp
-        try {
-            mp.setAudioAttributes(attrs); mp.setDataSource(f.path)
-            mp.setOnCompletionListener { release(); done() }; mp.setOnErrorListener { _, _, _ -> release(); done(); true }
-            mp.prepare(); audio.requestAudioFocus(focus); watch(mp.audioSessionId); mp.start()
-        } catch (_: Throwable) { release(); done() }
-    }
-    /** the circle follows his voice: the loudness of what is playing, rising fast and falling gently; without the visualizer it Waits instead */
-    private fun watch(session: Int) {
-        try {
-            val v = Visualizer(session); var shown = 0f
-            v.captureSize = Visualizer.getCaptureSizeRange()[0]
-            v.setDataCaptureListener(object : Visualizer.OnDataCaptureListener {
-                override fun onWaveFormDataCapture(x: Visualizer, w: ByteArray, rate: Int) {
-                    var s = 0.0; for (b in w) { val a = ((b.toInt() and 255) - 128) / 128.0; s += a * a }
-                    val t = (Math.sqrt(s / Math.max(1, w.size)).toFloat() * 4f).coerceIn(0f, 1f); shown += (t - shown) * (if (t > shown) 0.5f else 0.2f); orb.level(shown)
-                }
-                override fun onFftDataCapture(x: Visualizer, f: ByteArray, rate: Int) {}
-            }, Visualizer.getMaxCaptureRate() / 2, true, false)
-            v.enabled = true; viz = v
-        } catch (_: Throwable) { viz = null; waiting(true) }
-    }
-    private fun release() {
-        try { viz?.enabled = false } catch (_: Throwable) {}; try { viz?.release() } catch (_: Throwable) {}; viz = null
-        val mp = player; player = null; if (mp != null) { try { mp.stop() } catch (_: Throwable) {}; mp.release() }
-        audio.abandonAudioFocusRequest(focus)
-    }
-    private fun stopVoice() { ear?.stop(); ear = null; listening = false }
-
-    private fun tapOrb() {
-        when {
-            speaking -> { speaking = false; listen() }                                     // cut in: stop him and listen
-            listening -> ear?.finishNow = true                                             // done talking: send it now
-        }
-    }
-    private fun shutDown() {
-        closed = true; turn++; stopVoice(); release(); waiting(false)
-        ctx.cacheDir.listFiles { f -> f.name.startsWith("talk-") }?.forEach { it.delete() }
-        onEnd()
-    }
+    private fun quiet() { ear?.stop(); ear = null; voice?.let { voice = null; it.stop() } }
+    private fun shutDown() { closed = true; turn++; quiet(); waiting(false); onEnd() }
 }

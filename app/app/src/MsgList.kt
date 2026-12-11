@@ -33,6 +33,9 @@ interface RowActions {
     fun openSource(r: JSONObject)
     fun supportOpen()
     fun supportDismiss()
+    /** read this reply aloud, or stop if it is the one being read; ico shows which */
+    fun speak(m: Msg, ico: Ico)
+    fun speaking(m: Msg): Boolean
 }
 
 /** the reply that is being written right now (the row shows it live, even if it is scrolled away and comes back) */
@@ -249,6 +252,7 @@ class AssistRow(ctx: Context, private val act: RowActions) : LinearLayout(ctx) {
         else if (!live) {
             if (m.tps != null && m.tokens != null) meta.addView(text(context, "${fmtTps(m.tps!!)} tok/s · ${m.tokens} tokens${if (m.shown != null) " · translated" else ""}", 13f, Pal.FAINT).apply { setPadding(context.px(2f), 0, 0, 0) }, LayoutParams(WRAP, WRAP).apply { rightMargin = context.px(8f) })
             meta.addView(actButton(context, "copy", "Copy") { b, ico -> act.copy(m.shown ?: Md.answerOf(m.content)) { ico.setIcon("check"); ico.tint = Pal.TEXT; b.postDelayed({ ico.setIcon("copy"); ico.tint = Pal.FAINT }, 1400) } })
+            meta.addView(actButton(context, if (act.speaking(m)) "stop" else "speaker", "Read aloud") { _, ico -> act.speak(m, ico) }, LinearLayout.LayoutParams(context.px(32f), context.px(32f)).apply { leftMargin = context.px(2f) })
             if (isLast) meta.addView(actButton(context, "redo", "Regenerate") { _, _ -> act.regenerate() }, LinearLayout.LayoutParams(context.px(32f), context.px(32f)).apply { leftMargin = context.px(2f) })
             Play.htmlOf(m.content)?.let { page -> meta.addView(android.view.View(context), LinearLayout.LayoutParams(0, 1, 1f)); meta.addView(actButton(context, "download", "Download page") { _, _ -> Play.save(context, page) }) }
         }
