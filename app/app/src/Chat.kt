@@ -440,12 +440,12 @@ class MainView(private val ctx: Context, private val pf: Platform) : Shell(ctx),
     override fun supportDismiss() { Prefs.set("support", "off"); removeSupport(); refreshList() }
 
     // ================================================================ sidebar: profile + settings
-    override fun settings() {
-        close(); Dialogs.settings(pf.version(), { pf.updateState() }, { pf.checkUpdate() }, { pf.installUpdate() }, { v -> pf.appearance(v) })
-    }
+    /** Settings is one full page: the profile (photo, name), Appearance, Notifications, App, then the account. The profile row and the gear both open it. */
+    override fun settings() { close(); openSettings() }
+    override fun profile() { close(); openSettings() }
     fun onUpdateState(j: JSONObject) { sidebar.dot.visibility = if (j.optString("state") == "available") VISIBLE else GONE; Settings.listener?.invoke(j) }
-    override fun profile() {
-        close(); val s = Sheet(420); s.title("Profile")
+    private fun openSettings() {
+        val s = Page("Settings")
         val pfp = FrameLayout(ctx); val av = AvatarView(ctx); av.set(avatarBmp, App.name); val big = ctx.px(112f)
         pfp.addView(av, FrameLayout.LayoutParams(MATCH, MATCH)); val spin = object : View(ctx) { private val p = Paint(Paint.ANTI_ALIAS_FLAG).apply { style = Paint.Style.STROKE; color = Pal.TEXT; strokeWidth = ctx.fdp(2f) }; private var a: ValueAnimator? = null      // uploading: a ring that waits (pulses), like the website
             override fun onVisibilityAggregated(isVisible: Boolean) { super.onVisibilityAggregated(isVisible); a?.cancel(); a = if (isVisible) Motion.pulse { alpha = it } else null }
@@ -458,17 +458,16 @@ class MainView(private val ctx: Context, private val pf: Platform) : Shell(ctx),
         pfp.isClickable = true; pfp.pressFx()
         val setBusy = { b: Boolean -> spin.visibility = if (b) VISIBLE else GONE }
         pfp.setOnClickListener {
-            if (App.avatarPath == null) pickAvatar(s, av, setBusy)
-            else Pop.show(pfp, listOf(MenuItem("Change photo", "camera") { pickAvatar(s, av, setBusy) }, MenuItem("Remove photo", "trash", kind = "danger") { removeAvatar(av) }), above = false, widthDp = 230, gapDp = 10f, center = true)
+            if (App.avatarPath == null) pickAvatar(av, setBusy)
+            else Pop.show(pfp, listOf(MenuItem("Change photo", "camera") { pickAvatar(av, setBusy) }, MenuItem("Remove photo", "trash", kind = "danger") { removeAvatar(av) }), above = false, widthDp = 230, gapDp = 10f, center = true)
         }
-        s.add(holder)
-        s.add(View(ctx))                                                           // the page's empty menu wrapper: no height, but still a 16px gap on both sides
+        s.add(holder, 4f)
         val lab = LinearLayout(ctx).apply { orientation = LinearLayout.VERTICAL }; lab.addView(text(ctx, "Display name", 13f, Pal.MUTED)); val nm = field(ctx, "", sizeDp = 13f).apply { setText(App.name); filters = arrayOf(android.text.InputFilter.LengthFilter(40)) }; lab.addView(nm, lp(MATCH, WRAP).apply { topMargin = ctx.px(8f) }); s.add(lab)
         val save = button(ctx, "Save", "primary"); s.add(save)
         save.setOnClickListener {
             val n = nm.text.toString().trim().take(40); if (n.isEmpty()) { nm.requestFocus(); return@setOnClickListener }
             save.isEnabled = false; save.alpha = 0.4f
-            Bg.run({ Api.setName(n) }) { r -> save.isEnabled = true; save.alpha = 1f; if (r.isFailure) Toaster.show("Couldn't save") else { App.name = n; Cache.saveProfile(n, App.avatarPath); paintProfile(); s.close(); Toaster.show("Saved") } }
+            Bg.run({ Api.setName(n) }) { r -> save.isEnabled = true; save.alpha = 1f; if (r.isFailure) Toaster.show("Couldn't save") else { App.name = n; Cache.saveProfile(n, App.avatarPath); paintProfile(); nm.clearFocus(); Toaster.show("Saved") } }
         }
         val list = LinearLayout(ctx).apply { orientation = LinearLayout.VERTICAL }
         list.addView(View(ctx).apply { setBackgroundColor(Pal.LINE) }, lp(MATCH, ctx.px(1f))); list.addView(View(ctx), lp(MATCH, ctx.px(8f)))
@@ -478,10 +477,11 @@ class MainView(private val ctx: Context, private val pf: Platform) : Shell(ctx),
         list.addView(item("link", "Privacy policy", Pal.MUTED) { pf.openUrl("${Cfg.SITE}/#privacy") }, bleed())
         list.addView(item("out", "Sign out", Pal.MUTED) { s.close { signOut() } }, bleed())
         list.addView(item("trash", "Delete account", Pal.DANGER) { s.close { deleteAccount() } }, bleed())
-        s.add(list, 4f)
-        s.show()
+        Dialogs.settings(s, pf.version(), { pf.updateState() }, { pf.checkUpdate() }, { pf.installUpdate() }, { v -> pf.appearance(v) }, pf.notifOn(), { on -> pf.setNotif(on) })
+        s.add(list, 12f)
+        s.onClose = { Settings.listener = null }; s.show()
     }
-    private fun pickAvatar(sheet: Sheet, av: AvatarView, busy: (Boolean) -> Unit) {
+    private fun pickAvatar(av: AvatarView, busy: (Boolean) -> Unit) {
         pf.pickImage { uri ->
             if (uri == null) return@pickImage
             Bg.run({ val bytes = ctx.contentResolver.openInputStream(uri)!!.use { it.readBytes() }; val gif = bytes.size > 6 && String(bytes, 0, 4, Charsets.ISO_8859_1) == "GIF8"

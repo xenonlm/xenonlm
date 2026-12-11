@@ -90,12 +90,14 @@ class Composer(ctx: Context) : FrameLayout(ctx) {
         micMode = !sendOn && !generating && attach.visibility == GONE && editRow.visibility == GONE && !recording
         send.isEnabled = sendOn || micMode; send.animate().alpha(if (sendOn || micMode) 1f else 0.18f).setDuration(Motion.CHANGE).setInterpolator(Motion.CURVE).start()
         if (!generating && (micMode != wasMic || (sendOn && !was))) {
-            sendIco.setIcon(if (micMode) "mic" else "up"); sendIco.resize(if (micMode) 20 else 18)
+            sendIco.setIcon(if (micMode) "mic" else "up"); sendIco.resize(if (micMode) 20 else 18); paintSend()
         }
     }
+    /** the arrow and stop are the filled primary; the mic is a quiet tool, on the same S1 circle as "+" */
+    private fun paintSend() { val mic = micMode && !generating; send.background = box(if (mic) Pal.S1 else Pal.TEXT, 999f, context); sendIco.tint = if (mic) Pal.TEXT else Pal.INK }
     fun setGenerating(g: Boolean) {
         if (generating == g) return; generating = g; if (g) micMode = false
-        sendIco.setIcon(if (g) "stop" else "up"); sendIco.fillMode(g); sendIco.resize(if (g) 16 else 18)
+        sendIco.setIcon(if (g) "stop" else "up"); sendIco.fillMode(g); sendIco.resize(if (g) 16 else 18); paintSend()
     }
     fun showEdit(on: Boolean) { val was = editRow.visibility == VISIBLE; editRow.visibility = if (on) VISIBLE else GONE; if (on && !was) Motion.arrive(editRow) }
     fun showChip(name: String, sub: String, bad: Boolean = false) {

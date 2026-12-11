@@ -2,7 +2,7 @@
 <vector xmlns:android="http://schemas.android.com/apk/res/android"
     android:width="108dp" android:height="108dp" android:viewportWidth="2828" android:viewportHeight="2828">
     <group android:scaleX="0.66" android:scaleY="0.66" android:pivotX="1414" android:pivotY="1414">
-    <path android:fillColor="#000000" android:pathData="M619,663H1591L1149,1414L1591,2165H619L1061,1414L619,663Z" />
-    <path android:fillColor="#000000" android:pathData="M1723,663H2209L1768,1414L2209,2165H1723L1281,1414L1723,663Z" />
+    <path android:fillColor="@color/icon_mark" android:pathData="M619,663H1591L1149,1414L1591,2165H619L1061,1414L619,663Z" />
+    <path android:fillColor="@color/icon_mark" android:pathData="M1723,663H2209L1768,1414L2209,2165H1723L1281,1414L1723,663Z" />
     </group>
 </vector>

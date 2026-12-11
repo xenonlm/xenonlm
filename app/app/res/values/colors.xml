@@ -1,5 +1,7 @@
 <?xml version="1.0" encoding="utf-8"?>
 <resources>
-    <color name="white">#FFFFFF</color>      <!-- launcher icon tile: white in every theme -->
+    <!-- launcher icon: white tile, black mark; flipped in values-night (the launcher reads these with the phone's light/dark setting) -->
+    <color name="icon_tile">#FFFFFF</color>
+    <color name="icon_mark">#000000</color>
     <color name="bg">#FFFFFF</color>
 </resources>

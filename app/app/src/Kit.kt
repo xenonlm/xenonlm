@@ -282,6 +282,56 @@ class Sheet(private val widthDp: Int = 420, private val bottom: Boolean = false)
     }
 }
 
+// ------------------------------------------------------------------ a full page over the app (Settings, Preview): the chat's top bar shape (52 + status bar, a 1px line),
+// back on the left, the title where the model picker sits, one optional action on the right. It Arrives; leaving is instant.
+class Page(title: String, private val scroll: Boolean = true) {
+    private val ctx = Host.act
+    private val layer = FrameLayout(ctx).apply { setBackgroundColor(Pal.BG); isClickable = true }
+    private val bar = LinearLayout(ctx).apply { orientation = LinearLayout.HORIZONTAL; gravity = Gravity.CENTER_VERTICAL; background = BarBg(Math.max(1, ctx.px(1f))) }
+    private val right = FrameLayout(ctx)
+    private val content = FrameLayout(ctx)
+    private val scroller = android.widget.ScrollView(ctx).apply { isVerticalScrollBarEnabled = false; overScrollMode = View.OVER_SCROLL_NEVER; isFillViewport = true }
+    /** scrolling pages: blocks go here with add(); a 560 column, centred on wide screens */
+    val body = LinearLayout(ctx).apply { orientation = LinearLayout.VERTICAL }
+    var onClose: (() -> Unit)? = null
+    private var closing = false
+    private val backCb: () -> Unit = { close() }
+    private val insetsCb: () -> Unit = { pad() }
+    init {
+        val back = roundIcon(ctx, "back", 40, 20, Pal.MUTED, Color.TRANSPARENT); back.contentDescription = "Back"; back.setOnClickListener { close() }
+        bar.addView(back, LinearLayout.LayoutParams(ctx.px(40f), ctx.px(40f)))
+        bar.addView(text(ctx, title, 15f, Pal.TEXT, weight = 600).apply { gravity = Gravity.CENTER; maxLines = 1; ellipsize = android.text.TextUtils.TruncateAt.END }, LinearLayout.LayoutParams(0, WRAP, 1f).apply { leftMargin = ctx.px(4f); rightMargin = ctx.px(4f) })
+        bar.addView(right, LinearLayout.LayoutParams(ctx.px(40f), ctx.px(40f)))
+        val col = LinearLayout(ctx).apply { orientation = LinearLayout.VERTICAL }
+        col.addView(bar, lp(MATCH, ctx.px(52f))); col.addView(content, lp(MATCH, 0, 1f))
+        if (scroll) {
+            val wrap = FrameLayout(ctx); wrap.addView(body, FrameLayout.LayoutParams(Math.min(ctx.px(560f), Host.root.width.takeIf { it > 0 } ?: ctx.resources.displayMetrics.widthPixels), WRAP, Gravity.CENTER_HORIZONTAL))
+            scroller.addView(wrap, FrameLayout.LayoutParams(MATCH, WRAP)); content.addView(scroller, FrameLayout.LayoutParams(MATCH, MATCH))
+        }
+        layer.addView(col, FrameLayout.LayoutParams(MATCH, MATCH))
+    }
+    /** one action at the top right (icon + what it does, for screen readers) */
+    fun action(icon: String, label: String, tap: () -> Unit) { val b = roundIcon(ctx, icon, 40, 20, Pal.MUTED, Color.TRANSPARENT); b.contentDescription = label; b.setOnClickListener { tap() }; right.addView(b, FrameLayout.LayoutParams(MATCH, MATCH)) }
+    /** blocks are spaced like the sheets: a 16 gap between them, plus each block's own top margin */
+    fun add(v: View, mt: Float = 0f): View { body.addView(v, lp(MATCH, WRAP).apply { topMargin = ctx.px((if (body.childCount == 0) 0f else 16f) + mt) }); return v }
+    /** non-scrolling pages: one view fills everything under the bar */
+    fun fill(v: View) { content.addView(v, FrameLayout.LayoutParams(MATCH, MATCH)) }
+    private fun pad() {
+        bar.setPadding(ctx.px(8f) + Insets.left, Insets.top, ctx.px(8f) + Insets.right, 0); (bar.layoutParams as LinearLayout.LayoutParams).height = ctx.px(52f) + Insets.top; bar.requestLayout()
+        if (scroll) body.setPadding(ctx.px(20f) + Insets.left, ctx.px(20f), ctx.px(20f) + Insets.right, ctx.px(28f) + Insets.bottomOrIme)
+        else content.setPadding(Insets.left, 0, Insets.right, Insets.bottomOrIme)
+    }
+    fun show(): Page {
+        pad(); Insets.listeners.add(insetsCb)
+        Host.root.addView(layer, FrameLayout.LayoutParams(MATCH, MATCH)); Motion.arrive(layer); Back.push(backCb); return this
+    }
+    fun close(after: (() -> Unit)? = null) {
+        if (closing) return; closing = true; Back.remove(backCb); Insets.listeners.remove(insetsCb)
+        (ctx.getSystemService(Context.INPUT_METHOD_SERVICE) as android.view.inputmethod.InputMethodManager).hideSoftInputFromWindow(layer.windowToken, 0)
+        Host.root.removeView(layer); onClose?.invoke(); after?.invoke()
+    }
+}
+
 // ------------------------------------------------------------------ the busy dot (waiting / thinking / transcribing): Wait, and only while it is shown
 class Dot(ctx: Context, private val sizeDp: Int = 8, dotColor: Int = Pal.TEXT) : View(ctx) {
     private val p = Paint(Paint.ANTI_ALIAS_FLAG).apply { color = dotColor }
