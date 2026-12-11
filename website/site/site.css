@@ -1,9 +1,6 @@
 :root {
-  --bg: #fff; --s1: #f4f4f5; --line: #e4e4e7; --text: #18181b; --body: #3f3f46; --muted: #52525b; --ink: #fff; --scrim: rgba(0, 0, 0, .32);
-  color-scheme: light;
-}
-:root[data-theme="dark"] {
-  color-scheme: dark; --bg: #18181b; --s1: #27272a; --line: #3f3f46; --text: #fafafa; --body: #d4d4d8; --muted: #a1a1aa; --ink: #18181b; --scrim: rgba(0, 0, 0, .6);
+  --bg: #18181b; --s1: #27272a; --line: #3f3f46; --text: #fafafa; --body: #d4d4d8; --muted: #a1a1aa; --ink: #18181b; --scrim: rgba(0, 0, 0, .6);
+  color-scheme: dark;
 }
 * { box-sizing: border-box; }
 html, body { margin: 0; background: var(--bg); color: var(--text); font: 16px/1.55 ui-sans-serif, system-ui, -apple-system, "Segoe UI", Roboto, sans-serif; -webkit-font-smoothing: antialiased; -webkit-tap-highlight-color: transparent; }

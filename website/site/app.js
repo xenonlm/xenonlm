@@ -537,18 +537,22 @@ async function startRec() {
   mr.ondataavailable = (e) => { if (e.data.size) chunks.push(e.data); };
   const ac = new (window.AudioContext || window.webkitAudioContext)(), an = ac.createAnalyser(); an.fftSize = 512; ac.createMediaStreamSource(stream).connect(an);
   const wave = $("wave"); wave.replaceChildren(...Array.from({ length: BARS }, () => document.createElement("i")));
-  const bars = [...wave.children], freq = new Uint8Array(an.frequencyBinCount), cur = new Float32Array(BARS), mid = (BARS - 1) / 2, t0 = performance.now(); let lastClock = 0;
+  const bars = [...wave.children], freq = new Uint8Array(an.frequencyBinCount), td = new Float32Array(an.fftSize), cur = new Float32Array(BARS), mid = (BARS - 1) / 2, t0 = performance.now(); let lastClock = 0, floor = null;
   an.smoothingTimeConstant = 0.55;
   const binOf = (d) => 1 + Math.floor(Math.pow(d / (mid + 1), 1.5) * 30);                  // centre bars = low voice, outer bars = higher (log-ish)
   const comp = $("composer"); comp.style.height = comp.offsetHeight + "px"; comp.classList.add("recording");
   rec.on = true; $("rec-bar").hidden = false; $("rec-bar").classList.remove("busy"); $("rec-dot").hidden = true; $("rec-label").textContent = ""; $("rec-time").textContent = "0:00";
-  const tick = (now) => {                                                                // every frame: smooth, mirrored bars that always breathe a little
-    an.getByteFrequencyData(freq);
+  const tick = (now) => {                                                                // every frame: mirrored bars that move for a voice, not for the room
+    an.getByteFrequencyData(freq); an.getFloatTimeDomainData(td);
+    let pow = 0; for (let k = 0; k < td.length; k++) pow += td[k] * td[k];
+    const db = 10 * Math.log10(pow / td.length + 1e-12);
+    floor = floor === null ? db : Math.min(-20, Math.max(-90, db < floor ? floor + (db - floor) * 0.25 : floor + 0.008));   // the room's level: down fast, up about 0.5 dB a second
+    const gate = Math.min(1, Math.max(0, (db - floor - 6) / 14));                       // 6 dB over the room = still, 20 dB = full
     for (let i = 0; i < BARS; i++) {
       const d = Math.round(Math.abs(i - mid)), lo = binOf(d), hi = Math.max(lo + 1, binOf(d + 1)); let sum = 0; for (let k = lo; k < hi; k++) sum += freq[k];
-      let target = Math.min(1, Math.pow(sum / (hi - lo) / 255, 1.1) * 2.1);
-      target = Math.max(target, 0.08 + 0.05 * Math.sin(now / 240 + i * 0.7));
-      cur[i] = target > cur[i] ? cur[i] + (target - cur[i]) * 0.6 : cur[i] * 0.86 + target * 0.14;      // quick up, slow down
+      let target = Math.min(1, Math.pow(sum / (hi - lo) / 255, 1.1) * 2.1) * gate;
+      target = Math.max(target, 0.06);
+      cur[i] += (target - cur[i]) * (target > cur[i] ? 0.55 : 0.12);      // quick up, slow down
       bars[i].style.transform = `scaleY(${cur[i].toFixed(3)})`;
     }
     if (now - lastClock > 250) { lastClock = now; const sec = Math.floor((performance.now() - t0) / 1000); $("rec-time").textContent = `${Math.floor(sec / 60)}:${String(sec % 60).padStart(2, "0")}`; if (sec >= MAX_AUDIO_SECS - 3) return finish(true); }
@@ -827,16 +831,13 @@ function paintUpdate() {
 window.__xenonUpdateState = (st) => { upd = st; paintUpdate(); };
 $("open-settings").onclick = () => {
   closeSide();
-  $("set-app").hidden = !NA; paintTheme();
+  $("set-app").hidden = !NA;
   if (NA) {
     try { const i = JSON.parse(NA.info()); $("set-ver").textContent = i.versionName; $("set-notif").setAttribute("aria-checked", String(!!i.notifications)); } catch {}
     paintUpdate(); if (upd.state === "idle") NA.checkUpdate();
   }
   $("settings-dlg").showModal();
 };
-// Appearance: Light (default), Dark or Device; theme.js applies it before the page paints and keeps other open tabs in step
-const paintTheme = () => { const cur = window.xenonTheme?.() || "light"; for (const b of $("set-theme").children) b.setAttribute("aria-pressed", String(b.dataset.pick === cur)); };
-$("set-theme").onclick = (e) => { const b = e.target.closest("[data-pick]"); if (!b || !window.xenonTheme) return; window.xenonTheme(b.dataset.pick); paintTheme(); };
 $("upd-btn").onclick = () => { if (!NA) return; if (upd.state === "available") NA.installUpdate(); else NA.checkUpdate(); };
 $("set-notif").onclick = () => { if (!NA) return; const on = $("set-notif").getAttribute("aria-checked") !== "true"; $("set-notif").setAttribute("aria-checked", String(on)); NA.setNotifications(on); };
 if (NA) setTimeout(() => { if (!updAsked) { updAsked = true; try { NA.checkUpdate(); } catch {} } }, 4000);        // look for a new version once per launch

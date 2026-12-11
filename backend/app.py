@@ -445,6 +445,58 @@ def transcribe(access_token: str, b64: str, mode: str = "dictation") -> str:
         print("stt error:", repr(e)[:200], flush=True)
         return json.dumps({"error": "Couldn't read that audio."})
 
+# ---------------------------------------------------------------- text to speech for Live talk (Kokoro 82M, ONNX, on the CPU). Text in, short Opus clip out; nothing is saved.
+# Voice: am_michael, the most natural of Kokoro's male voices. The fp32 model is used on purpose: the int8 one is 4x slower on these CPUs.
+TTS = {"model": None, "err": None}; TTS_LOCK = threading.Lock(); TTS_HITS = collections.defaultdict(collections.deque)
+TTS_VOICE = os.environ.get("XENON_VOICE", "am_michael")
+TTS_FILES = {"kokoro-v1.0.onnx": 300_000_000, "voices-v1.0.bin": 25_000_000}           # name -> smallest believable size
+def _tts_load():
+    try:
+        import urllib.request
+        from kokoro_onnx import Kokoro
+        t0 = time.perf_counter(); d = os.path.join(os.environ.get("HF_HOME", "/tmp"), "kokoro"); os.makedirs(d, exist_ok=True)
+        for name, least in TTS_FILES.items():
+            p = os.path.join(d, name)
+            if not (os.path.exists(p) and os.path.getsize(p) >= least):
+                urllib.request.urlretrieve(f"https://github.com/thewh1teagle/kokoro-onnx/releases/download/model-files-v1.0/{name}", p + ".part"); os.replace(p + ".part", p)
+            if os.path.getsize(p) < least: raise RuntimeError(f"{name} looks incomplete")
+        k = Kokoro(os.path.join(d, "kokoro-v1.0.onnx"), os.path.join(d, "voices-v1.0.bin")); k.create("Ready.", voice=TTS_VOICE, speed=1.0, lang="en-us")     # warm-up run
+        TTS["model"] = k; print(f"text-to-speech ready in {time.perf_counter() - t0:.0f}s", flush=True)
+    except Exception as e:
+        TTS["err"] = repr(e)[:200]; print("text-to-speech unavailable:", TTS["err"], flush=True)
+threading.Thread(target=_tts_load, daemon=True).start()
+_SPEAK_DROP = re.compile(r"```[\s\S]*?(```|$)|<think>[\s\S]*?(</think>|$)|https?://\S+|[*_#>`~|\[\]]|[\U0001F000-\U0001FAFF☀-➿]")
+def _speakable(t: str) -> str:
+    """what a person would read aloud: no code, links, markdown marks or emoji"""
+    t = re.sub(r"\]\([^)\s]*\)", "]", t or ""); t = _SPEAK_DROP.sub(" ", t)
+    return re.sub(r"\s+", " ", t).strip()[:500]
+
+@app.api(name="speak", concurrency_limit=2, time_limit=60)
+def speak(access_token: str, text: str) -> str:
+    """one sentence or two -> JSON {"audio": base64 Ogg/Opus, 24 kHz mono} or {"error": ...}"""
+    try: uid = user_from_token(access_token)
+    except PermissionError: return json.dumps({"error": "Please sign in again."})
+    if TTS["model"] is None:
+        return json.dumps({"error": "The voice is still starting. Try again in a minute." if TTS["err"] is None else "The voice isn't available right now."})
+    now = time.time()
+    if len(TTS_HITS) > 2000: _sweep(TTS_HITS, now, 3600)
+    q = TTS_HITS[uid]
+    while q and now - q[0] > 3600: q.popleft()
+    if len(q) >= 600: return json.dumps({"error": "You've talked a lot this hour. Try again a bit later."})
+    q.append(now)
+    t = _speakable(text if isinstance(text, str) else "")
+    if not re.search(r"[A-Za-z0-9]", t): return json.dumps({"audio": ""})
+    try:
+        import soundfile as sf
+        with TTS_LOCK:
+            t0 = time.perf_counter(); samples, sr = TTS["model"].create(t, voice=TTS_VOICE, speed=1.0, lang="en-us")
+        out = io.BytesIO(); sf.write(out, samples, sr, format="OGG", subtype="OPUS")
+        print(f"tts: {len(samples) / sr:.1f}s of speech in {time.perf_counter() - t0:.1f}s", flush=True)
+        return json.dumps({"audio": base64.b64encode(out.getvalue()).decode()})
+    except Exception as e:
+        print("tts error:", repr(e)[:200], flush=True)
+        return json.dumps({"error": "Couldn't say that."})
+
 # ---------------------------------------------------------------- delete account (needs the password; removes the login, profile, chats, messages and every picture file)
 DEL_HITS = collections.defaultdict(collections.deque)
 @app.api(name="delete_account", concurrency_limit=2, time_limit=60)

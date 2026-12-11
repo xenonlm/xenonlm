@@ -1,9 +1,11 @@
-tokenizers
-safetensors
-ctranslate2
-numpy
+transformers
+accelerate
 httpx
 pillow
 geonamescache
+
 faster-whisper
+kokoro-onnx
+soundfile
 pyjwt[crypto]
+tzdata

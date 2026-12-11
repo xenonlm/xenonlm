@@ -3,8 +3,7 @@
 <head>
   <meta charset="utf-8">
   <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover, interactive-widget=resizes-content">
-  <meta name="theme-color" content="#ffffff">
-  <script src="/theme.js?v=%%V%%"></script>
+  <meta name="theme-color" content="#18181b">
   <title>XenonLM</title>
   <meta name="description" content="XenonLM: a small language model you can talk to.">
   <link rel="canonical" href="https://xenonlm.com/app">
@@ -150,19 +149,13 @@
   <dialog id="settings-dlg" class="sheet">
     <div class="sheet-body">
       <div class="sheet-head"><h2>Settings</h2><button class="icon-btn" data-close aria-label="Close"><svg><use href="#i-x"/></svg></button></div>
-      <h3 class="set-h" id="theme-h">Appearance</h3>
-      <div class="seg" id="set-theme" role="group" aria-labelledby="theme-h">
-        <button type="button" data-pick="light" aria-pressed="true">Light</button>
-        <button type="button" data-pick="dark" aria-pressed="false">Dark</button>
-        <button type="button" data-pick="device" aria-pressed="false">Device</button>
-      </div>
       <div id="set-app" hidden>
         <h3 class="set-h">App</h3>
         <div class="set-row"><span>Version</span><b id="set-ver"></b></div>
         <div class="set-row"><span id="upd-text">Checking for updates…</span><button class="btn small" id="upd-btn" type="button" hidden>Update</button></div>
         <div class="upd-bar" id="upd-bar" hidden><i id="upd-fill"></i></div>
         <h3 class="set-h">Notifications</h3>
-        <button type="button" class="menu-item" id="set-notif" role="switch" aria-checked="true"><span>Reply notifications<small>Get a ping when Xenon finishes and you are not in that chat</small></span><i class="switch"></i></button>
+        <button type="button" class="menu-item" id="set-notif" role="switch" aria-checked="true"><span>Reply notifications<small>Get notified when Xenon is done</small></span><i class="switch"></i></button>
       </div>
     </div>
   </dialog>

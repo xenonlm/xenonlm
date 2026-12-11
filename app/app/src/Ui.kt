@@ -2,7 +2,6 @@ package com.xenonlm.app
 
 import android.app.Activity
 import android.content.Context
-import android.content.res.Configuration
 import android.os.Build
 import android.view.WindowInsetsController
 import android.view.WindowManager
@@ -15,25 +14,16 @@ import android.graphics.drawable.GradientDrawable
 import android.graphics.drawable.StateListDrawable
 import android.view.View
 
-/** The same colours as the website. Light unless the Appearance setting says Dark, or Device (then the phone decides). Each activity calls init() before it builds views. */
+/** The website's colours. One theme: dark. Each activity calls init() before it builds views. */
 object Pal {
-    const val LIGHT = "light"; const val DARK = "dark"; const val DEVICE = "device"
-    var dark = false; private set
-    private fun prefs(ctx: Context) = ctx.applicationContext.getSharedPreferences("xenon_prefs", Context.MODE_PRIVATE)
-    fun night(ctx: Context) = (ctx.resources.configuration.uiMode and Configuration.UI_MODE_NIGHT_MASK) == Configuration.UI_MODE_NIGHT_YES
-    /** the Appearance setting; anything unknown reads as Light */
-    fun choice(ctx: Context): String = prefs(ctx).getString("theme", null).takeIf { it == DARK || it == DEVICE } ?: LIGHT
-    fun want(ctx: Context) = when (choice(ctx)) { DARK -> true; DEVICE -> night(ctx); else -> false }
-    fun init(ctx: Context) { tellSystem(ctx); dark = want(ctx) }
-    fun choose(ctx: Context, v: String) { prefs(ctx).edit().putString("theme", if (v == DARK || v == DEVICE) v else LIGHT).apply(); tellSystem(ctx) }
-    /** Android 12+: hand the choice to the system as well, so the launch screen opens in the same colours (Device clears the override). Only when it changed. */
-    private fun tellSystem(ctx: Context) {
-        if (Build.VERSION.SDK_INT < 31) return
-        val c = choice(ctx); val p = prefs(ctx); if (p.getString("themeSys", null) == c) return
-        try {
-            (ctx.getSystemService(Context.UI_MODE_SERVICE) as android.app.UiModeManager).setApplicationNightMode(when (c) { DARK -> android.app.UiModeManager.MODE_NIGHT_YES; DEVICE -> android.app.UiModeManager.MODE_NIGHT_AUTO; else -> android.app.UiModeManager.MODE_NIGHT_NO })
-            p.edit().putString("themeSys", c).apply()
-        } catch (_: Throwable) { }
+    val dark = true
+    /** 2.9.3 and 2.9.4 told Android 12+ to hold this app in a chosen light/dark mode; hand that back to the phone once */
+    fun init(ctx: Context) {
+        val p = ctx.applicationContext.getSharedPreferences("xenon_prefs", Context.MODE_PRIVATE)
+        if (p.contains("themeSys") || p.contains("theme")) {
+            if (Build.VERSION.SDK_INT >= 31) try { (ctx.getSystemService(Context.UI_MODE_SERVICE) as android.app.UiModeManager).setApplicationNightMode(android.app.UiModeManager.MODE_NIGHT_AUTO) } catch (_: Throwable) { }
+            p.edit().remove("themeSys").remove("theme").apply()
+        }
     }
     private fun c(light: Long, dark: Long): Int = (if (this.dark) dark else light).toInt()
     val BG get() = c(0xFFFFFFFF, 0xFF18181B)

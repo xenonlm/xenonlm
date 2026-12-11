@@ -106,7 +106,11 @@ class Sidebar(ctx: Context, private val act: SideActions) : LinearLayout(ctx) {
         foot.addView(g, LayoutParams(ctx.px(40f), ctx.px(40f)).apply { leftMargin = ctx.px(4f) })
         addView(foot, lp(MATCH, WRAP))
     }
-    fun pad() { setPadding(ctx0.px(10f) + Insets.left, ctx0.px(10f) + Insets.top, ctx0.px(11f), ctx0.px(10f) + Insets.bottom) }
+    /** the panel ends above the keyboard, and a chat being renamed is scrolled into view, so the box you type in is never under the keys */
+    fun pad() {
+        setPadding(ctx0.px(10f) + Insets.left, ctx0.px(10f) + Insets.top, ctx0.px(11f), ctx0.px(10f) + Insets.bottomOrIme)
+        renaming?.let { id -> val i = rows.indexOfFirst { it is Chat && it.id == id }; if (i >= 0) list.post { list.smoothScrollToPosition(i) } }
+    }
     private val ctx0 get() = context
     fun setProfile(name: String, bmp: Bitmap?) { meName.text = name; avatar.set(bmp, name) }
     fun render() {
@@ -130,7 +134,7 @@ class Sidebar(ctx: Context, private val act: SideActions) : LinearLayout(ctx) {
         override fun getView(i: Int, cv: View?, parent: ViewGroup): View {
             val ctx = parent.context; val r = rows[i]
             return when (r) {
-                is Header -> (cv as? CssText ?: text(ctx, "", 12f, Pal.FAINT, weight = 600, ls = 0.2f).apply { setPadding(ctx.px(10f), ctx.px(14f), ctx.px(10f), ctx.px(6f)) }).also { it.text = r.t }
+                is Header -> (cv as? CssText ?: text(ctx, "", 12f, Pal.TEXT, weight = 700, ls = 0.6f).apply { setPadding(ctx.px(14f), ctx.px(20f), ctx.px(10f), ctx.px(6f)) }).also { it.text = r.t.uppercase() }      // brighter than the rows, in capitals, with room above: a clear break between days
                 is Skel -> (cv ?: skel(ctx))
                 is Empty -> (cv as? CssText ?: text(ctx, "No chats yet.", 14f, Pal.FAINT).apply { setPadding(ctx.px(12f), ctx.px(18f), ctx.px(12f), ctx.px(18f)) })
                 else -> chatRow(ctx, r as Chat)

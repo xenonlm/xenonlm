@@ -72,10 +72,9 @@ object Host {
 /** the back button closes the newest overlay first */
 object Back {
     private val stack = ArrayList<() -> Unit>()
-    var idle: (() -> Unit)? = null              // told when the last open panel closes
     fun push(f: () -> Unit) { stack.add(f) }
-    fun remove(f: () -> Unit) { if (stack.remove(f) && stack.isEmpty()) idle?.invoke() }
-    fun handle(): Boolean { if (stack.isEmpty()) return false; val f = stack.removeAt(stack.size - 1); f(); if (stack.isEmpty()) idle?.invoke(); return true }
+    fun remove(f: () -> Unit) { stack.remove(f) }
+    fun handle(): Boolean { if (stack.isEmpty()) return false; val f = stack.removeAt(stack.size - 1); f(); return true }
     fun empty() = stack.isEmpty()
     fun clear() = stack.clear()
 }
@@ -123,30 +122,6 @@ fun button(ctx: Context, label: String, style: String = "normal", small: Boolean
     }
     t.setPadding(ctx.px(ph + border), ctx.px(pv + border), ctx.px(ph + border), ctx.px(pv + border))
     t.pressFx(); return t
-}
-
-/** .seg: equal choices on an S1 track; the chosen one sits on the page colour with a LINE_HI edge. Colours change over 120ms (Change). */
-fun segmented(ctx: Context, options: List<Pair<String, String>>, cur: String, onPick: (String) -> Unit): LinearLayout {
-    val row = LinearLayout(ctx).apply { orientation = LinearLayout.HORIZONTAL; background = box(Pal.S1, 12f, ctx, Pal.LINE); val p = ctx.px(4f); setPadding(p, p, p, p) }
-    val items = ArrayList<TextView>()
-    fun paint(sel: String, animate: Boolean) {
-        for (t in items) {
-            val on = t.tag == sel; t.isSelected = on; t.contentDescription = if (on) "${t.text}, selected" else t.text
-            val to = if (on) Pal.TEXT else Pal.MUTED; val from = t.currentTextColor
-            if (!animate || from == to) t.setTextColor(to)
-            else ValueAnimator.ofObject(android.animation.ArgbEvaluator(), from, to).apply { duration = Motion.CHANGE; interpolator = Motion.CURVE; addUpdateListener { a -> t.setTextColor(a.animatedValue as Int) }; start() }
-        }
-    }
-    for ((key, label) in options) {
-        val t = text(ctx, label, 14f, Pal.MUTED, weight = 550); t.gravity = Gravity.CENTER; t.tag = key; t.isClickable = true; t.isFocusable = true; t.maxLines = 1
-        t.background = android.graphics.drawable.StateListDrawable().apply {
-            setEnterFadeDuration(Motion.CHANGE.toInt()); setExitFadeDuration(Motion.CHANGE.toInt())
-            addState(intArrayOf(android.R.attr.state_selected), box(Pal.BG, 9f, ctx, Pal.LINE_HI)); addState(intArrayOf(), box(Color.TRANSPARENT, 9f, ctx))
-        }
-        t.pressFx(); t.setOnClickListener { if (!t.isSelected) { paint(key, true); onPick(key) } }
-        row.addView(t, lp(0, ctx.px(38f), 1f).apply { if (items.isNotEmpty()) leftMargin = ctx.px(2f) }); items.add(t)
-    }
-    paint(cur, false); return row
 }
 
 /** an input from the website: 13/16 padding, 1px border, 12 radius, 16px text on a 1.55 line, focus lifts the colours */

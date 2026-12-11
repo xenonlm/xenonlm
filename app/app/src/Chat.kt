@@ -38,7 +38,6 @@ interface Platform {
     fun notifOn(): Boolean
     fun setNotif(on: Boolean)
     fun foreground(): Boolean
-    fun appearance(v: String)
 }
 
 /** a solid bar in the page colour with a 1px line along its bottom edge (the top bar) */
@@ -117,7 +116,7 @@ class MainView(private val ctx: Context, private val pf: Platform) : Shell(ctx),
         composer.onSend = { send() }; composer.onStop = { stopGen() }; composer.onTextChanged = { syncSend(); if (App.editing == null) { draftT?.let { removeCallbacks(it) }; val id = App.chatId; val t = composer.text(); draftT = Runnable { Cache.saveDraft(id, t) }; postDelayed(draftT, 300) } }
         composer.onEditCancel = { stopEdit() }; composer.onChipRemove = { clearFile(); syncSend() }
         composer.plus.setOnClickListener { plusMenu() }; modelBtn.setOnClickListener { modelMenu() }
-        composer.onMic = { startRec() }; composer.recDone.setOnClickListener { finishRec(true) }; composer.recCancel.setOnClickListener { finishRec(false) }
+        composer.onMic = { startRec() }; composer.onTalk = { startTalk() }; composer.recDone.setOnClickListener { finishRec(true) }; composer.recCancel.setOnClickListener { finishRec(false) }
         composer.wave.source = { rec?.levels ?: FloatArray(Recorder.BARS) }
         list.onTouchScroll = { App.touch() }
         list.setOnTouchListener { _, e -> if (e.actionMasked == android.view.MotionEvent.ACTION_DOWN) { hideKeyboard(); App.touch() }; false }
@@ -160,7 +159,7 @@ class MainView(private val ctx: Context, private val pf: Platform) : Shell(ctx),
         loadChats { ok -> if (ok && App.chatId != null && !App.busy && !App.generating) syncMessages(App.chatId!!, null, hadCache = true) { ok2 -> netBanner(if (ok2) null else offlineMsg()) } else netBanner(if (ok) null else offlineMsg()) }
     }
     fun onResume() { if (System.currentTimeMillis() - lastSync > 20000 && Session.signedIn) refreshAll(); backFromAway() }
-    fun onPause() { Prefs.set("spotChat", App.chatId); App.touch() }
+    fun onPause() { talk?.close(); Prefs.set("spotChat", App.chatId); App.touch() }
     private fun backFromAway() {
         val idle = System.currentTimeMillis() - Prefs.long("active") > 10 * 60 * 1000
         if (idle && !App.busy && !App.generating && App.editing == null && !composer.recording && (App.chatId != null || App.messages.isNotEmpty())) newChat()
@@ -311,6 +310,25 @@ class MainView(private val ctx: Context, private val pf: Platform) : Shell(ctx),
         val v = composer.text(); composer.setText(((if (v.isNotEmpty() && !v.last().isWhitespace()) "$v " else v) + t).take(8000)); composer.input.requestFocus()
     }
 
+    // ---- Live talk: a full page that listens, asks in this chat, and speaks the answer
+    private var talk: Talk? = null; private var talkCb: ((String?) -> Unit)? = null
+    private fun startTalk() {
+        if (talk != null) return
+        if (App.generating || App.busy) return Toaster.show("Wait for this reply to finish")
+        if (App.editing != null) return Toaster.show("Finish editing first")
+        Perm.ask(Host.act, Manifest.permission.RECORD_AUDIO) { ok ->
+            if (!ok) return@ask Toaster.show("Allow the microphone to talk")
+            hideKeyboard(); talk = Talk(ctx, { t, cb -> talkSend(t, cb) }) { talk = null; talkCb = null }.also { it.open() }
+        }
+    }
+    /** a spoken turn goes in like a typed one (same chat, same saving); spoken text is already English, so no language check */
+    private fun talkSend(t: String, cb: (String?) -> Unit) {
+        if (App.busy || App.generating || App.editing != null) return cb(null)
+        talkCb = cb; langOk = t; composer.setText(t); send()
+        if (!App.busy) talkDone(null)
+    }
+    private fun talkDone(answer: String?) { val cb = talkCb ?: return; talkCb = null; cb(answer) }
+
     // ================================================================ sending
     private var langOk: String? = null
     private fun send() {
@@ -358,7 +376,7 @@ class MainView(private val ctx: Context, private val pf: Platform) : Shell(ctx),
             m.tl = Tr.target(App.messages)
             val run = Run(m); val hist = history(m); val web = App.webOn(); val cmod = currentModel(); val model = cmod.optString("id", "xenon-lite"); val mspace = cmod.optString("space").ifEmpty { null }; val mthink = levelOf(cmod); val mreply = Math.max(512, cmod.optInt("maxReply", 0)); genSpace = mspace
             Bg.stream {
-                val cid: String = try { prep?.invoke() ?: App.chatId!! } catch (e: Throwable) { Bg.ui { Live.clear(); App.messages.remove(m); refreshList(); setGenerating(false); App.busy = false; syncSend(); onPrepFail(e) }; return@stream }
+                val cid: String = try { prep?.invoke() ?: App.chatId!! } catch (e: Throwable) { Bg.ui { Live.clear(); App.messages.remove(m); refreshList(); setGenerating(false); App.busy = false; syncSend(); onPrepFail(e); talkDone(null) }; return@stream }
                 try {
                     Api.chat(cid, regen, model, 0.7, 0.9, mreply, web, hist, mspace, mthink) { ev -> Bg.ui { onEvent(run, cid, ev) }; !run.finished || true }
                     Bg.ui { if (!run.finished) finish(run, cid) }
@@ -377,8 +395,8 @@ class MainView(private val ctx: Context, private val pf: Platform) : Shell(ctx),
                 m.content = (if (ev.has("final") && !ev.isNull("final")) ev.optString("final") else m.content).trim().ifEmpty { "…" }; finish(r, cid)
             }
             "saved" -> { if (!ev.isNull("id") && ev.has("id") && ev.optLong("id") != 0L) { m.id = ev.optLong("id"); Cache.saveMessages(cid, App.messages) } else Toaster.show("Couldn't save that reply") }
-            "stopped" -> { r.finished = true; Live.clear(); App.messages.remove(m); refreshList(); endRun() }
-            "full" -> { r.finished = true; Live.clear(); App.messages.remove(m); refreshList(); setFull(true); endRun() }
+            "stopped" -> { r.finished = true; Live.clear(); App.messages.remove(m); refreshList(); endRun(); talkDone(null) }
+            "full" -> { r.finished = true; Live.clear(); App.messages.remove(m); refreshList(); setFull(true); endRun(); talkDone(null) }
             "error" -> fail(r, Exception(ev.optString("v")))
         }
     }
@@ -392,9 +410,9 @@ class MainView(private val ctx: Context, private val pf: Platform) : Shell(ctx),
         Cache.saveMessages(cid, App.messages); App.touch()
         val answer = Md.answerOf(m.content).replace(Regex("\\s+"), " ").trim().take(300)
         pf.notifyReply(cid, App.chat(cid)?.title ?: "Xenon", answer, pf.foreground() && App.chatId == cid)
-        maybeSupport(cid); syncSend()
+        maybeSupport(cid); syncSend(); talkDone(Md.answerOf(m.content))
     }
-    private fun fail(r: Run, e: Throwable) { if (r.finished) return; r.finished = true; Live.error = Fmt.friendly(e); App.busy = false; setGenerating(false); refreshList(); syncSend() }
+    private fun fail(r: Run, e: Throwable) { if (r.finished) return; r.finished = true; Live.error = Fmt.friendly(e); App.busy = false; setGenerating(false); refreshList(); syncSend(); talkDone(null) }
     private fun endRun() { App.busy = false; setGenerating(false); syncSend() }
     private fun stopGen() {
         if (!App.generating || App.stopping) return; App.stopping = true; val cid = App.chatId
@@ -440,7 +458,7 @@ class MainView(private val ctx: Context, private val pf: Platform) : Shell(ctx),
     override fun supportDismiss() { Prefs.set("support", "off"); removeSupport(); refreshList() }
 
     // ================================================================ sidebar: profile + settings
-    /** Settings is one full page: the profile (photo, name), Appearance, Notifications, App, then the account. The profile row and the gear both open it. */
+    /** Settings is one full page: the profile (photo, name), Notifications, App, then the account. The profile row and the gear both open it. */
     override fun settings() { close(); openSettings() }
     override fun profile() { close(); openSettings() }
     fun onUpdateState(j: JSONObject) { sidebar.dot.visibility = if (j.optString("state") == "available") VISIBLE else GONE; Settings.listener?.invoke(j) }
@@ -477,7 +495,7 @@ class MainView(private val ctx: Context, private val pf: Platform) : Shell(ctx),
         list.addView(item("link", "Privacy policy", Pal.MUTED) { pf.openUrl("${Cfg.SITE}/#privacy") }, bleed())
         list.addView(item("out", "Sign out", Pal.MUTED) { s.close { signOut() } }, bleed())
         list.addView(item("trash", "Delete account", Pal.DANGER) { s.close { deleteAccount() } }, bleed())
-        Dialogs.settings(s, pf.version(), { pf.updateState() }, { pf.checkUpdate() }, { pf.installUpdate() }, { v -> pf.appearance(v) }, pf.notifOn(), { on -> pf.setNotif(on) })
+        Dialogs.settings(s, pf.version(), { pf.updateState() }, { pf.checkUpdate() }, { pf.installUpdate() }, pf.notifOn(), { on -> pf.setNotif(on) })
         s.add(list, 12f)
         s.onClose = { Settings.listener = null }; s.show()
     }

@@ -78,12 +78,9 @@ object Dialogs {
         s.onClose = { done(ok) }; s.show(); pw.post { pw.requestFocus(); (ctx.getSystemService(Context.INPUT_METHOD_SERVICE) as android.view.inputmethod.InputMethodManager).showSoftInput(pw, 0) }
     }
 
-    // ---------------------------------------------------------------- settings: Appearance, Notifications and App, added to the Settings page under the profile
-    fun settings(s: Page, version: String, state: () -> JSONObject?, check: () -> Unit, install: () -> Unit, pick: (String) -> Unit, notifOn: Boolean, setNotif: (Boolean) -> Unit): (JSONObject) -> Unit {
+    // ---------------------------------------------------------------- settings: Notifications and App, added to the Settings page under the profile
+    fun settings(s: Page, version: String, state: () -> JSONObject?, check: () -> Unit, install: () -> Unit, notifOn: Boolean, setNotif: (Boolean) -> Unit): (JSONObject) -> Unit {
         val ctx = Host.act
-        val look = LinearLayout(ctx).apply { orientation = LinearLayout.VERTICAL }
-        look.addView(sectionHead(ctx, "Appearance"), lp(MATCH, WRAP).apply { bottomMargin = ctx.px(8f) })
-        look.addView(segmented(ctx, listOf(Pal.LIGHT to "Light", Pal.DARK to "Dark", Pal.DEVICE to "Device"), Pal.choice(ctx), pick), lp(MATCH, WRAP))
         val app = LinearLayout(ctx).apply { orientation = LinearLayout.VERTICAL }
         fun head(t: String) = app.addView(sectionHead(ctx, t), lp(MATCH, WRAP).apply { bottomMargin = ctx.px(2f) })
         fun setRow(): LinearLayout = LinearLayout(ctx).apply { orientation = LinearLayout.HORIZONTAL; gravity = Gravity.CENTER_VERTICAL; minimumHeight = ctx.px(44f) }
@@ -96,12 +93,12 @@ object Dialogs {
         note.addView(sectionHead(ctx, "Notifications"), lp(MATCH, WRAP).apply { bottomMargin = ctx.px(2f) })
         val nr = LinearLayout(ctx).apply { orientation = LinearLayout.HORIZONTAL; gravity = Gravity.CENTER_VERTICAL; minimumHeight = ctx.px(56f); isClickable = true }
         val nt = LinearLayout(ctx).apply { orientation = LinearLayout.VERTICAL }
-        nt.addView(text(ctx, "Reply notifications", 15f, Pal.TEXT)); nt.addView(text(ctx, "A ping when Xenon finishes while you are in another chat or app", 12.5f, Pal.MUTED, lh = 1.4f))
+        nt.addView(text(ctx, "Reply notifications", 15f, Pal.TEXT)); nt.addView(text(ctx, "Get notified when Xenon is done", 12.5f, Pal.MUTED, lh = 1.4f))
         val sw = Switch2(ctx); sw.setOn(notifOn, now = true); sw.importantForAccessibility = View.IMPORTANT_FOR_ACCESSIBILITY_NO
         nr.addView(nt, lp(0, WRAP, 1f)); nr.addView(sw, lp(WRAP, WRAP).apply { leftMargin = ctx.px(16f) })
         fun describe() { nr.contentDescription = "Reply notifications, " + if (sw.on) "on" else "off" }; describe()
         nr.setOnClickListener { sw.setOn(!sw.on); setNotif(sw.on); describe() }; note.addView(nr, lp(MATCH, WRAP))
-        s.add(look, 8f); s.add(note, 8f); s.add(app, 8f)
+        s.add(note, 8f); s.add(app, 8f)
         var cur: JSONObject? = state()
         val paint: (JSONObject?) -> Unit = { st ->
             val k = st?.optString("state") ?: "idle"; val pr = st?.optInt("progress") ?: 0

@@ -3,5 +3,5 @@
     <!-- launcher icon: white tile, black mark; flipped in values-night (the launcher reads these with the phone's light/dark setting) -->
     <color name="icon_tile">#FFFFFF</color>
     <color name="icon_mark">#000000</color>
-    <color name="bg">#FFFFFF</color>
+    <color name="bg">#18181B</color>
 </resources>

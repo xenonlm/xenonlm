@@ -26,6 +26,19 @@ object Wav {
     }
 }
 
+/** how loud the room is: follows steady background (a fan, the AC) down quickly and up slowly, so constant noise reads as silence and only a voice stands out above it */
+class Floor {
+    var db = -60f; private set
+    private var frames = 0
+    fun level(buf: ShortArray, n: Int): Float { var s = 0.0; for (i in 0 until n) { val x = buf[i] / 32768.0; s += x * x }; return (10 * Math.log10(s / Math.max(1, n) + 1e-12)).toFloat() }
+    /** feed one frame's level (dB); returns how far above the room it is */
+    fun above(d: Float): Float {
+        if (frames < 8) { db = if (frames == 0) d else db + (d - db) / (frames + 1); frames++ }
+        else db = if (d < db) db + (d - db) * 0.25f else db + 0.015f                                    // about 0.5 dB a second upward
+        db = db.coerceIn(-90f, -20f); return d - db
+    }
+}
+
 /** speech recorder: 16 kHz mono (exactly what the speech model wants) plus a live spectrum for the waveform */
 class Recorder {
     companion object { const val RATE = 16000; const val MAX_SECS = 360; const val BARS = 27 }
@@ -46,18 +59,20 @@ class Recorder {
                 val n = r.read(buf, 0, 512); if (n <= 0) continue
                 val bytes = ByteArray(n * 2); for (i in 0 until n) { bytes[i * 2] = (buf[i].toInt() and 255).toByte(); bytes[i * 2 + 1] = (buf[i].toInt() shr 8).toByte() }
                 synchronized(pcm) { pcm.write(bytes) }
-                if (n == 512) { for (i in 0 until 512) { re[i] = buf[i] / 32768f * win[i]; im[i] = 0f }; fft(re, im); spectrum(re, im) }
+                if (n == 512) { gate = ((floor.above(floor.level(buf, n)) - 6f) / 14f).coerceIn(0f, 1f); for (i in 0 until 512) { re[i] = buf[i] / 32768f * win[i]; im[i] = 0f }; fft(re, im); spectrum(re, im) }
             }
         }.also { it.isDaemon = true; it.start() }
         return true
     }
-    private val bins = FloatArray(256)
+    private val bins = FloatArray(256); private val floor = Floor(); private var gate = 0f; private val shown = FloatArray(BARS)
+    /** bars: the voice's spectrum, scaled by how far the frame is above the room (6 dB = nothing, 20 dB = full), rising fast and falling gently */
     private fun spectrum(re: FloatArray, im: FloatArray) {
-        for (k in 0 until 256) { val mag = Math.sqrt((re[k] * re[k] + im[k] * im[k]).toDouble()).toFloat() / 512f; val db = 20f * Math.log10((mag + 1e-9f).toDouble()).toFloat(); bins[k] = ((db + 100f) / 70f).coerceIn(0f, 1f) }
+        for (k in 0 until 256) { val mag = Math.sqrt((re[k] * re[k] + im[k] * im[k]).toDouble()).toFloat() / 512f; val db = 20f * Math.log10((mag + 1e-9f).toDouble()).toFloat(); bins[k] = ((db + 80f) / 50f).coerceIn(0f, 1f) }
         val mid = (BARS - 1) / 2f; val out = FloatArray(BARS)
         fun binOf(d: Float) = 1 + Math.floor(Math.pow((d / (mid + 1)).toDouble(), 1.5) * 30).toInt()
         for (i in 0 until BARS) { val d = Math.round(Math.abs(i - mid)).toFloat(); val lo = binOf(d); val hi = Math.max(lo + 1, binOf(d + 1)); var sum = 0f; for (k in lo until hi) sum += bins[k]; out[i] = sum / (hi - lo) }
-        levels = out
+        for (i in 0 until BARS) { val t = out[i] * gate; shown[i] += (t - shown[i]) * (if (t > shown[i]) 0.55f else 0.18f) }
+        levels = shown.copyOf()
     }
     private fun fft(re: FloatArray, im: FloatArray) {
         val n = re.size; var j = 0
@@ -88,4 +103,46 @@ class Recorder {
         return if (e - s >= n - RATE / 4) b else b.copyOfRange(s * 2, e * 2)
     }
     fun cancel() { running = false; try { rec?.stop() } catch (_: Throwable) {}; try { rec?.release() } catch (_: Throwable) {}; rec = null }
+}
+
+/** Live talk's ear: waits until someone speaks (12 dB over the room for about 0.13 s), keeps listening until they stop (0.8 s back near the room),
+ *  then hands that stretch back as a WAV, with 0.3 s from just before the first word. The level (0..1) is for the circle on screen. Callbacks come on the audio thread. */
+class VoiceGate(private val onLevel: (Float) -> Unit, private val onUtterance: (ByteArray) -> Unit) {
+    @Volatile private var running = false
+    /** tap the circle while talking: end the turn now instead of waiting for the pause */
+    @Volatile var finishNow = false
+    @Suppress("MissingPermission")
+    fun start(): Boolean {
+        val rate = Recorder.RATE; val min = AudioRecord.getMinBufferSize(rate, AudioFormat.CHANNEL_IN_MONO, AudioFormat.ENCODING_PCM_16BIT)
+        val r = try { AudioRecord(MediaRecorder.AudioSource.VOICE_RECOGNITION, rate, AudioFormat.CHANNEL_IN_MONO, AudioFormat.ENCODING_PCM_16BIT, Math.max(min, 8192)) } catch (_: Throwable) { return false }
+        if (r.state != AudioRecord.STATE_INITIALIZED) { r.release(); return false }
+        running = true; try { r.startRecording() } catch (_: Throwable) { r.release(); running = false; return false }
+        Thread {
+            val buf = ShortArray(512); val floor = Floor(); val pre = ArrayDeque<ByteArray>(); val out = ByteArrayOutputStream()
+            var loud = 0; var quiet = 0; var voiced = 0; var talking = false; var shown = 0f; var frame = 0
+            val maxFrames = 30 * rate / 512
+            try {
+                while (running) {
+                    val n = r.read(buf, 0, 512); if (n <= 0) continue
+                    val bytes = ByteArray(n * 2); for (i in 0 until n) { bytes[i * 2] = (buf[i].toInt() and 255).toByte(); bytes[i * 2 + 1] = (buf[i].toInt() shr 8).toByte() }
+                    val d = floor.level(buf, n); val up = if (talking) d - floor.db else floor.above(d)          // a voice never lifts the room's level
+                    val t = ((up - 6f) / 24f).coerceIn(0f, 1f); shown += (t - shown) * (if (t > shown) 0.5f else 0.15f); if (frame++ % 2 == 0) onLevel(shown)
+                    if (!talking) {
+                        pre.addLast(bytes); if (pre.size > 10) pre.removeFirst()
+                        loud = if (up > 12f && d > -55f) loud + 1 else 0
+                        if (loud >= 4) { talking = true; quiet = 0; voiced = 0; out.reset(); for (p in pre) out.write(p); pre.clear() }
+                    } else {
+                        out.write(bytes); voiced++
+                        quiet = if (up < 8f) quiet + 1 else 0
+                        if (quiet >= 25 || voiced >= maxFrames || finishNow) {
+                            talking = false; finishNow = false; loud = 0
+                            if (voiced - quiet >= 8) { running = false; onUtterance(Wav.encode(out.toByteArray())) }      // at least a quarter second of voice, or it was a cough
+                        }
+                    }
+                }
+            } finally { try { r.stop() } catch (_: Throwable) {}; r.release() }
+        }.apply { isDaemon = true }.start()
+        return true
+    }
+    fun stop() { running = false }
 }

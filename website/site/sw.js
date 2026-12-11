@@ -1,6 +1,6 @@
 // XenonLM service worker: the app shell loads from the phone (instant), everything live (chat, login, database) always goes to the network.
 const CACHE = "xenonlm-%%V%%";
-const SHELL = ["/", "/app", "/site.css?v=%%V%%", "/theme.js?v=%%V%%", "/landing.js?v=%%V%%", "/style.css?v=%%V%%", "/app.js?v=%%V%%", "/vendor/supabase.js?v=%%V%%", "/vendor/gradio-client.js?v=%%V%%", "/manifest.webmanifest?v=%%V%%",
+const SHELL = ["/", "/app", "/site.css?v=%%V%%", "/landing.js?v=%%V%%", "/style.css?v=%%V%%", "/app.js?v=%%V%%", "/vendor/supabase.js?v=%%V%%", "/vendor/gradio-client.js?v=%%V%%", "/manifest.webmanifest?v=%%V%%",
   "/xenon-32.png?v=%%V%%", "/xenon-180.png?v=%%V%%", "/xenon-192.png?v=%%V%%", "/xenon-512.png?v=%%V%%"];
 self.addEventListener("install", (e) => { e.waitUntil(caches.open(CACHE).then((c) => c.addAll(SHELL)).then(() => self.skipWaiting())); });
 self.addEventListener("activate", (e) => { e.waitUntil(caches.keys().then((ks) => Promise.all(ks.filter((k) => k !== CACHE).map((k) => caches.delete(k)))).then(() => self.clients.claim())); });

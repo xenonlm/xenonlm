@@ -78,6 +78,7 @@ object Icons {
         "stop" to "r:7,7,10,10,2",
         "chev" to "p:M7 10l5 5 5-5",
         "back" to "p:M19 12H5M11 6l-6 6 6 6",
+        "wave" to "p:M4 10.5v3M8 7v10M12 4v16M16 8v8M20 10.5v3",
         "check" to "p:M5 12.5l4.5 4.5L19 7.5",
         "sliders" to "p:M4 7h10M18 7h2M4 17h4M12 17h8|c:16,7,2|c:10,17,2",
         "copy" to "r:9,9,11,11,2.5|p:M15 9V6.5A2.5 2.5 0 0 0 12.5 4h-6A2.5 2.5 0 0 0 4 6.5v6A2.5 2.5 0 0 0 6.5 15H9",

@@ -5,7 +5,6 @@ import android.app.Activity
 import android.content.ActivityNotFoundException
 import android.content.Intent
 import android.content.pm.PackageManager
-import android.content.res.Configuration
 import android.graphics.drawable.GradientDrawable
 import android.net.Uri
 import android.os.Build
@@ -34,9 +33,6 @@ class MainActivity : Activity(), Platform {
     private var generating = false
     private var inForeground = false
     private var pendingChat: String? = null
-    private var themePending = false
-    private var pickedAt = 0L                 // when Appearance was last picked: a colour change that follows within 3 s belongs to that pick
-    private var reopenSettings = false
     private var fileCb: ((File?) -> Unit)? = null
     private var imageCb: ((Uri?) -> Unit)? = null
     private val prefs by lazy { getSharedPreferences("xenon", MODE_PRIVATE) }
@@ -48,9 +44,7 @@ class MainActivity : Activity(), Platform {
         val earlier = readCrash()
         if (earlier != null) { showCrash(earlier); return }          // last time the app stopped on an error: show it instead of closing silently
         try { setup() } catch (t: Throwable) { val text = stackText(t); saveCrash(text); showCrash(text); return }
-        if (savedInstanceState?.getBoolean("settings") == true) main?.let { m -> root.post { m.settings() } }      // rebuilt for a picked Appearance: Settings comes back, now in the new colours
     }
-    override fun onSaveInstanceState(out: Bundle) { super.onSaveInstanceState(out); if (reopenSettings) out.putBoolean("settings", true) }
 
     // ------------------------------------------------------------------ if something goes wrong, show what instead of closing
     private fun crashFile() = File(filesDir, "last_crash.txt")
@@ -86,8 +80,7 @@ class MainActivity : Activity(), Platform {
     private fun setup() {
         edgeToEdgeWindow(); Notifier.ensureChannels(this)
         Prefs.init(this); Cache.init(this); Session.init(this)
-        Back.clear(); Insets.listeners.clear(); Settings.listener = null           // a rebuild for a new light/dark setting starts clean
-        Back.idle = { if (themePending) root.post { retheme() } }                   // a waiting colour change applies as soon as the last panel closes
+        Back.clear(); Insets.listeners.clear(); Settings.listener = null           // a rebuilt activity starts clean
         root = FrameLayout(this); root.setBackgroundColor(Pal.BG)
         holder = FrameLayout(this); root.addView(holder, FrameLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.MATCH_PARENT))
         Host.act = this; Host.root = root
@@ -137,26 +130,8 @@ class MainActivity : Activity(), Platform {
         try { startActivity(Intent(Intent.ACTION_VIEW, u)) } catch (e: ActivityNotFoundException) { }
     }
     override fun generating(on: Boolean) { onGeneratingChanged(on) }
-    private fun onGeneratingChanged(on: Boolean) { generating = on; if (on) askNotifPermission(false) else { stopReplyService(); if (themePending) root.post { retheme() } } }
+    private fun onGeneratingChanged(on: Boolean) { generating = on; if (on) askNotifPermission(false) else stopReplyService() }
 
-    /** the colours should change (Appearance picked, or the phone switched light/dark on Device): rebuild the screens, but never mid-reply, mid-recording, mid-edit or over an open panel (then it waits for the next quiet moment) */
-    override fun onConfigurationChanged(c: Configuration) {
-        super.onConfigurationChanged(c)
-        if (!::root.isInitialized) return
-        themePending = Pal.want(this) != Pal.dark
-        if (themePending && inForeground) retheme(android.os.SystemClock.uptimeMillis() - pickedAt < 3000)
-    }
-    /** picked: the person chose it in Settings, so the open Settings panel is no reason to wait (it comes back in the new colours) */
-    private fun retheme(picked: Boolean = false) {
-        if (!themePending || isFinishing) return
-        if (generating || App.busy || main?.quiet() == false || (!picked && !Back.empty())) { if (picked) Toaster.show(if (generating) "Switches when this reply finishes" else "Switches when you're done here"); return }
-        themePending = false; reopenSettings = picked && Settings.listener != null; recreate()
-    }
-    override fun appearance(v: String) {
-        pickedAt = android.os.SystemClock.uptimeMillis()
-        Pal.choose(this, v); themePending = Pal.want(this) != Pal.dark                    // on Device (Android 12+) the phone's answer arrives a moment later, through onConfigurationChanged
-        if (themePending) retheme(true)
-    }
     override fun notifyReply(chatId: String, title: String, text: String, inChat: Boolean) {
         if (!notifOn()) return; if (inForeground && inChat) return; if (!Notifier.canPost(this)) return
         Notifier.replyDone(this, chatId, title.take(80), text.take(300))
@@ -204,9 +179,8 @@ class MainActivity : Activity(), Platform {
         if (main?.handleBack() == true) return
         @Suppress("DEPRECATION") super.onBackPressed()
     }
-    override fun onDestroy() { if (isFinishing) Back.idle = null; super.onDestroy() }
     override fun onPause() { inForeground = false; main?.onPause(); if (generating) startReplyService(); super.onPause() }
-    override fun onResume() { super.onResume(); if (!::root.isInitialized) return; inForeground = true; stopReplyService(); main?.onResume(); if (themePending) root.post { retheme() } }
+    override fun onResume() { super.onResume(); if (!::root.isInitialized) return; inForeground = true; stopReplyService(); main?.onResume() }
 
     companion object { private const val REQ_FILE = 11; private const val REQ_IMG = 12; private const val REQ_NOTIF = 9 }
 }
