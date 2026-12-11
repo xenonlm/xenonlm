@@ -4,7 +4,8 @@ These rules override defaults. Read them before every task.
 
 ## Git
 - Work on `main` only. No other branches.
-- Never commit or push anything the owner has not explicitly approved in full. Show the exact diff first and wait for a clear yes.
+- Commit and push to `main` freely, without asking. Still scan the diff first: no secrets, UUIDs, keystores, chats, weights or APKs.
+- The only action that needs the owner's approval first is spending Modal credit.
 - Never open a pull request unless asked.
 - Never commit credentials, keystores, private data, personal chats (`mine_*.jsonl`), model weights or the APK.
 
