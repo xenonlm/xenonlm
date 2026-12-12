@@ -25,7 +25,7 @@ class Speaker(private val ctx: Context) {
     private var err: String? = null; private var player: MediaPlayer? = null; private var viz: Visualizer? = null; private var shown = 0f
     private val tag = "say-${System.nanoTime()}"
     private val audio = ctx.getSystemService(Context.AUDIO_SERVICE) as AudioManager
-    private val attrs = AudioAttributes.Builder().setUsage(AudioAttributes.USAGE_ASSISTANT).setContentType(AudioAttributes.CONTENT_TYPE_SPEECH).build()
+    private val attrs = AudioAttributes.Builder().setUsage(AudioAttributes.USAGE_MEDIA).setContentType(AudioAttributes.CONTENT_TYPE_SPEECH).build()
     private val focus = AudioFocusRequest.Builder(AudioManager.AUDIOFOCUS_GAIN_TRANSIENT_MAY_DUCK).setAudioAttributes(attrs).build()
 
     init {

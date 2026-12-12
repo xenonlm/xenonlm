@@ -36,6 +36,9 @@ interface RowActions {
     /** read this reply aloud, or stop if it is the one being read; ico shows which */
     fun speak(m: Msg, ico: Ico)
     fun speaking(m: Msg): Boolean
+    /** thumbs: 1 up, -1 down, 0 none; rate() toggles (a thumbs-down asks what went wrong first) */
+    fun rating(m: Msg): Int
+    fun rate(m: Msg, up: Boolean)
 }
 
 /** the reply that is being written right now (the row shows it live, even if it is scrolled away and comes back) */
@@ -59,7 +62,7 @@ class FileChip(ctx: Context, name: String, sub: String = "", bad: Boolean = fals
     private var subView: View? = null
     private var limit = 0
     init {
-        orientation = HORIZONTAL; gravity = Gravity.CENTER_VERTICAL; setPadding(ctx.px(13f), ctx.px(9f), ctx.px(13f), ctx.px(9f))
+        orientation = HORIZONTAL; gravity = Gravity.CENTER_VERTICAL; setPadding(ctx.px(13f), ctx.px(9f), ctx.px(13f), ctx.px(9f)); clipToPadding = false; clipChildren = false     // the remove button pokes into the padding and must not be cut
         background = box(Pal.S1, 14f, ctx, if (bad) (Pal.DANGER and 0x00FFFFFF) or 0x66000000 else Pal.LINE)
         addView(Ico(ctx, "file", 18, 1.8f, Pal.MUTED), LayoutParams(ctx.px(18f), ctx.px(18f)).apply { rightMargin = ctx.px(8f) })
         nameView = text(ctx, name, 14f, Pal.TEXT); nameView.maxLines = 1; nameView.ellipsize = TextUtils.TruncateAt.END; addView(nameView, LayoutParams(WRAP, WRAP))
@@ -72,7 +75,8 @@ class FileChip(ctx: Context, name: String, sub: String = "", bad: Boolean = fals
         if (limit > 0 && sv != null) {
             sv.measure(MeasureSpec.makeMeasureSpec(0, MeasureSpec.UNSPECIFIED), MeasureSpec.makeMeasureSpec(0, MeasureSpec.UNSPECIFIED))
             val hasX = childCount > 3; val reserve = context.px(26f + 26f + 8f) + sv.measuredWidth + (if (hasX) context.px(32f) else 0)
-            nameView.maxWidth = Math.max(context.px(48f), limit - reserve)
+            val room = if (MeasureSpec.getMode(w) == MeasureSpec.UNSPECIFIED) limit else Math.min(limit, MeasureSpec.getSize(w))      // never wider than the space it is given
+            nameView.maxWidth = Math.max(context.px(48f), room - reserve)
         }
         super.onMeasure(w, h)
     }
@@ -253,6 +257,10 @@ class AssistRow(ctx: Context, private val act: RowActions) : LinearLayout(ctx) {
             if (m.tps != null && m.tokens != null) meta.addView(text(context, "${fmtTps(m.tps!!)} tok/s · ${m.tokens} tokens${if (m.shown != null) " · translated" else ""}", 13f, Pal.FAINT).apply { setPadding(context.px(2f), 0, 0, 0) }, LayoutParams(WRAP, WRAP).apply { rightMargin = context.px(8f) })
             meta.addView(actButton(context, "copy", "Copy") { b, ico -> act.copy(m.shown ?: Md.answerOf(m.content)) { ico.setIcon("check"); ico.tint = Pal.TEXT; b.postDelayed({ ico.setIcon("copy"); ico.tint = Pal.FAINT }, 1400) } })
             meta.addView(actButton(context, if (act.speaking(m)) "stop" else "speaker", "Read aloud") { _, ico -> act.speak(m, ico) }, LinearLayout.LayoutParams(context.px(32f), context.px(32f)).apply { leftMargin = context.px(2f) })
+            for (up in listOf(true, false)) {
+                val on = act.rating(m) == (if (up) 1 else -1)
+                meta.addView(actButton(context, if (up) "thumb-up" else "thumb-down", if (up) "Good reply" else "Bad reply") { _, _ -> act.rate(m, up) }.also { b -> (b.getChildAt(0) as Ico).let { if (on) { it.fillMode(true); it.tint = Pal.TEXT } } }, LinearLayout.LayoutParams(context.px(32f), context.px(32f)).apply { leftMargin = context.px(2f) })
+            }
             if (isLast) meta.addView(actButton(context, "redo", "Regenerate") { _, _ -> act.regenerate() }, LinearLayout.LayoutParams(context.px(32f), context.px(32f)).apply { leftMargin = context.px(2f) })
             Play.htmlOf(m.content)?.let { page -> meta.addView(android.view.View(context), LinearLayout.LayoutParams(0, 1, 1f)); meta.addView(actButton(context, "download", "Download page") { _, _ -> Play.save(context, page) }) }
         }

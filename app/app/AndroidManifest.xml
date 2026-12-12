@@ -16,6 +16,7 @@
         android:roundIcon="@mipmap/ic_launcher"
         android:theme="@style/AppTheme"
         android:allowBackup="false"
+        android:allowAudioPlaybackCapture="true"
         android:usesCleartextTraffic="false"
         android:supportsRtl="true"
         android:hardwareAccelerated="true">

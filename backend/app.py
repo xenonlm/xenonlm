@@ -1,5 +1,5 @@
-"""XenonLM Space: custom HTML frontend + Xenon-Nano inference (154M and 412M, CPU) + Supabase (auth, chats, messages).
-Secrets (Space settings): SUPABASE_SECRET_KEY, TAVILY_API_KEY.
+"""XenonLM Space: custom HTML frontend + Xenon Lite inference on ZeroGPU + Supabase (auth, chats, messages).
+Secrets (Space settings): SUPABASE_SECRET_KEY, HF_TOKEN (to read the private model repo).
 Variables: SUPABASE_URL, SUPABASE_PUBLISHABLE_KEY, MODEL_ID, GRADIO_SSR_MODE=false."""
 import os
 os.environ.setdefault("PYTORCH_CUDA_ALLOC_CONF", "expandable_segments:True")
@@ -11,16 +11,20 @@ import httpx
 from fastapi.responses import HTMLResponse, Response
 from gradio import Server
 import avatar
+from transformers import AutoModelForCausalLM, AutoTokenizer, TextIteratorStreamer
 
 SUPABASE_URL = os.environ["SUPABASE_URL"].rstrip("/")
 PUBLISHABLE = os.environ["SUPABASE_PUBLISHABLE_KEY"].strip()
 SECRET = os.environ["SUPABASE_SECRET_KEY"].strip().strip('"').strip("'")
 MODEL_ID = os.environ.get("MODEL_ID", "/model")     # the private model repo is mounted read-only at /model
+XENON_NANO = os.environ.get("XENON_FORMAT", "v3") == "nano"       # nano = our own 154M model (engine_nano), no system prompt, no tools
+XENON_X3 = os.environ.get("XENON_FORMAT", "v3") in ("x3", "nano")          # x3 = tuned Qwen3-4B (+ the original model thinking first on Xenon), tools, context lines; nano shares the same code path
 OFFLINE = os.environ.get("XENON_OFFLINE", "") == "1"      # set to 1 to close the models: every chat answers "not available"
-CTX = int(os.environ.get('XENON_CTX', '1024'))                 # window of the 154M model
-MAX_REPLY = int(os.environ.get('XENON_MAX_REPLY', '160'))      # hard cap for one reply on the 154M model
-SECOND_MAX_REPLY = int(os.environ.get('XENON_SECOND_MAX_REPLY', '448'))   # the 412M model: 512-token window, trims old turns itself
+CTX = int(os.environ.get('XENON_CTX', '8192'))                 # model window
+MAX_REPLY = int(os.environ.get('XENON_MAX_REPLY', '512'))
+SECOND_MAX_REPLY = int(os.environ.get('XENON_SECOND_MAX_REPLY', '448'))   # the 412M model (v3): 512-token window, trims old turns itself            # hard cap for one reply; always reserved before generating -> a reply is never cut by the window
 RATE_PER_HOUR = 150        # replies per user per hour
+MODELS = {"xenon-lite": MODEL_ID}
 
 def _usable_cpus():
     try:                                              # container CPU limit (cgroup v2), not the host's core count
@@ -37,29 +41,94 @@ def _cg(p):
 try: print("CPU model:", [l.split(":", 1)[1].strip() for l in open("/proc/cpuinfo") if l.startswith("model name")][:1], flush=True)
 except Exception: pass
 print("HARDWARE | cgroup cpu.max:", _cg("/sys/fs/cgroup/cpu.max"), "| memory.max:", _cg("/sys/fs/cgroup/memory.max"), "| affinity cpus:", len(os.sched_getaffinity(0)), "| host cores:", os.cpu_count(), flush=True)
+def _use_native_llama():
+    """install the CPU-tuned llama.cpp wheel (wheels/native) into /tmp and put it first on sys.path, if this host's CPU has the needed instructions. Any problem -> keep the stock wheel."""
+    if os.environ.get("XENON_NATIVE", "1") != "1": return False
+    try:
+        fl = set([l for l in open("/proc/cpuinfo").read().split("\n") if l.startswith("flags")][0].split(":")[1].split())
+        need = {"avx512f", "avx512bw", "avx512vl", "avx512_vnni", "avx512_bf16", "avx512vbmi", "avx_vnni", "amx_int8", "amx_tile"}
+        if not need <= fl: print("native llama.cpp skipped: CPU lacks", sorted(need - fl), flush=True); return False
+        import glob, subprocess, sys
+        whl = glob.glob(os.path.join(os.path.dirname(os.path.abspath(__file__)), "wheels", "native", "*.whl"))
+        if not whl: return False
+        t0 = time.perf_counter(); r = subprocess.run([sys.executable, "-m", "pip", "install", "-q", "--no-deps", "--target", "/tmp/llnative", whl[0]], capture_output=True, text=True)
+        if r.returncode != 0: print("native wheel install failed:", r.stderr[-200:], flush=True); return False
+        sys.path.insert(0, "/tmp/llnative")
+        chk = subprocess.run([sys.executable, "-c", "import sys; sys.path.insert(0, '/tmp/llnative'); import llama_cpp; print(llama_cpp.llama_print_system_info().decode()[:300])"], capture_output=True, text=True, timeout=120)
+        if chk.returncode != 0: sys.path.remove("/tmp/llnative"); print("native llama.cpp failed its import check, using the stock wheel", flush=True); return False
+        print(f"native llama.cpp ON ({time.perf_counter() - t0:.0f}s):", chk.stdout.strip()[-180:], flush=True); return True
+    except Exception as e:
+        print("native llama.cpp not used:", repr(e)[:150], flush=True); return False
 
 CPUS = min(_usable_cpus(), 16)
 torch.set_num_threads(CPUS)
-THREADS = int(os.environ.get("XENON_THREADS", min(CPUS, 8)))
-ENGINE = None; ENGINES = {}; tok = None              # ENGINES: extra models by id; a request that names none of them uses ENGINE
+llm = None
+GGUF = os.path.join(MODEL_ID, "model-q8_0.gguf")
+if os.path.exists(GGUF):
+    try:
+        import shutil; _t0 = time.perf_counter(); shutil.copyfile(GGUF, "/tmp/model-q8_0.gguf"); GGUF = "/tmp/model-q8_0.gguf"
+        print(f"model file copied to local disk in {time.perf_counter() - _t0:.0f}s", flush=True)
+    except Exception as e:
+        print("copy to local disk failed, reading from the mount:", repr(e), flush=True)
 try:                                                  # runs on the Space CPU: no ZeroGPU quota, works for every visitor
-    _ct2 = os.path.join(MODEL_ID, "ct2")
-    if os.environ.get("XENON_CT2", "1") == "1" and os.path.isdir(_ct2):          # fast engine (CTranslate2, 8-bit); any problem -> the PyTorch engine below
+    if XENON_NANO: raise RuntimeError("nano: own engine below")
+    tok = AutoTokenizer.from_pretrained(MODEL_ID)
+    EOS = tok.convert_tokens_to_ids("<|im_end|>")
+    PAD = tok.pad_token_id if tok.pad_token_id is not None else EOS
+    if os.path.exists(GGUF):                          # fast path: llama.cpp with an 8-bit copy of the model (4x less memory traffic per token)
         try:
-            import engine_ct2; ENGINE = engine_ct2.Engine(MODEL_ID, _ct2, threads=THREADS, compute=os.environ.get("XENON_CT2_TYPE", "int8"))
-        except Exception as e: print("CT2 engine not used, falling back to PyTorch:", repr(e)[:200], flush=True); ENGINE = None
-    if ENGINE is None:
-        import engine_nano; ENGINE = engine_nano.Engine(MODEL_ID, threads=THREADS)
-    tok = ENGINE.tok
-    threading.Thread(target=ENGINE.warm, daemon=True).start()
-    _v2dir = os.environ.get("XENON_SECOND_DIR", "v3"); _v2 = os.path.join(MODEL_ID, _v2dir); _v2id = "xenon-nano-" + _v2dir      # second model (412M): same engine class, own folder (tokenizer.json, config.json, ct2/); any problem -> it is simply not offered
-    if os.environ.get("XENON_V2", "1") == "1" and os.path.isdir(os.path.join(_v2, "ct2")) and hasattr(ENGINE, "ctx"):
-        try:
-            import engine_ct2; ENGINES[_v2id] = engine_ct2.Engine(_v2, os.path.join(_v2, "ct2"), threads=THREADS, compute=os.environ.get("XENON_CT2_TYPE", "int8"), temp=os.environ.get("XENON_V2_TEMP", "0.3"), rep=os.environ.get("XENON_V2_REP", "1.0"), calc=os.environ.get("XENON_V2_CALC", "1") != "0")
-            threading.Thread(target=ENGINES[_v2id].warm, daemon=True).start()
-        except Exception as e: print("second Nano engine not loaded:", repr(e)[:200], flush=True)
+            NATIVE = _use_native_llama()                      # build tuned for this CPU (AVX-512 / VNNI / AMX), only when the CPU really has those features
+            from llama_cpp import Llama
+            LLM_THREADS = int(os.environ.get('XENON_THREADS', '16')); llm = Llama(model_path=GGUF, n_ctx=CTX, n_threads=LLM_THREADS, n_threads_batch=LLM_THREADS, n_batch=int(os.environ.get('XENON_BATCH', '512')), flash_attn=os.environ.get('XENON_FLASH', '1') == '1', use_mmap=False, verbose=False, **({'type_k': 8, 'type_v': 8} if os.environ.get('XENON_KVQ') == '1' else {}))
+            model = llm
+            print("FAST ENGINE llama.cpp q8_0 loaded | threads", CPUS, flush=True)
+        except Exception as e:
+            print("llama.cpp unavailable, using PyTorch:", repr(e), flush=True); llm = None
+    if llm is None:
+        model = AutoModelForCausalLM.from_pretrained(MODEL_ID, torch_dtype=torch.float32).eval()
+        if os.environ.get("XENON_INT8", "0") == "1":     # 8-bit weights (per-channel): ~4x less memory traffic per token, the main limit on CPU
+            try:
+                from torch.ao.quantization import quantize_dynamic, per_channel_dynamic_qconfig
+                model = quantize_dynamic(model, {torch.nn.Linear: per_channel_dynamic_qconfig}, dtype=torch.qint8); print("PyTorch int8 dynamic quantization ON", flush=True)
+            except Exception as e:
+                print("int8 quantization failed, staying fp32:", repr(e), flush=True)
+        print("model loaded on CPU (PyTorch) from", MODEL_ID, "| threads", torch.get_num_threads(), "| host cores", os.cpu_count(), flush=True)
 except Exception as e:                                # site still works (login, profile, history) while the model is missing
-    print("MODEL NOT LOADED:", repr(e), flush=True); tok = ENGINE = None
+    print("MODEL NOT LOADED:", repr(e), flush=True)
+    tok = model = None; EOS = PAD = None
+
+ENGINE = None; ENGINES = {}                           # ENGINES: extra models by id; a request that names none of them uses ENGINE
+if XENON_X3:                                          # plain Xenon / Xenon Lite: tuned Qwen3-4B (+ the original model for thinking, when XENON_BASE_GGUF is set)
+    try:
+        import shutil, engine_x3, tzplace
+        if XENON_NANO:
+            _ct2 = os.path.join(MODEL_ID, "ct2"); ENGINE = None
+            if os.environ.get("XENON_CT2", "1") == "1" and os.path.isdir(_ct2):          # fast engine (CTranslate2, 8-bit); any problem -> the PyTorch engine below
+                try:
+                    import engine_ct2; ENGINE = engine_ct2.Engine(MODEL_ID, _ct2, threads=int(os.environ.get("XENON_THREADS", min(CPUS, 8))), compute=os.environ.get("XENON_CT2_TYPE", "int8"))
+                except Exception as e: print("CT2 engine not used, falling back to PyTorch:", repr(e)[:200], flush=True); ENGINE = None
+            if ENGINE is None:
+                import engine_nano; ENGINE = engine_nano.Engine(MODEL_ID, threads=min(CPUS, 8))
+            tok = ENGINE.tok; model = ENGINE
+            threading.Thread(target=ENGINE.warm, daemon=True).start()
+            _v2 = os.path.join(MODEL_ID, os.environ.get("XENON_SECOND_DIR", "v3")); _v2id = "xenon-nano-" + os.environ.get("XENON_SECOND_DIR", "v3")   # second model folder (v3 replaced v2 on Dec 2; v2/ kept in the repo as an archive)                      # second model (Nano v2, 412M): same engine class, own folder v2/ (tokenizer.json, config.json, ct2/); any problem -> it is simply not offered
+            if ENGINE is not None and os.environ.get("XENON_V2", "1") == "1" and os.path.isdir(os.path.join(_v2, "ct2")) and hasattr(ENGINE, "ctx"):
+                try:
+                    import engine_ct2; ENGINES[_v2id] = engine_ct2.Engine(_v2, os.path.join(_v2, "ct2"), threads=int(os.environ.get("XENON_THREADS", min(CPUS, 8))), compute=os.environ.get("XENON_CT2_TYPE", "int8"), temp=os.environ.get("XENON_V2_TEMP", "0.3"), rep=os.environ.get("XENON_V2_REP", "1.0"), calc=os.environ.get("XENON_V2_CALC", "1") != "0")
+                    threading.Thread(target=ENGINES[_v2id].warm, daemon=True).start()
+                except Exception as e: print("second Nano engine not loaded:", repr(e)[:200], flush=True)
+            raise StopIteration
+        NATIVE = _use_native_llama()                       # the build tuned for this CPU (AVX-512 / VNNI / AMX): the stock wheel is much slower
+        def _local(p):
+            if not p or not os.path.exists(p): return None
+            dst = "/tmp/" + os.path.basename(p); _t = time.perf_counter(); shutil.copyfile(p, dst); print(f"copied {os.path.basename(p)} in {time.perf_counter() - _t:.0f}s", flush=True); return dst
+        _tuned = _local(os.path.join(MODEL_ID, os.environ.get("XENON_TUNED_GGUF", "xenon-4b-q6_k.gguf"))); _base = _local(os.environ.get("XENON_BASE_GGUF", ""))
+        ENGINE = engine_x3.Engine(_tuned, _base, MODEL_ID, n_ctx=CTX, threads=CPUS); tok = ENGINE.tok; model = ENGINE
+        threading.Thread(target=ENGINE.warm, daemon=True).start()
+        print("x3 engine ready | tuned", bool(_tuned), "| thinking model", bool(_base), "| threads", CPUS, flush=True)
+    except StopIteration: pass
+    except Exception as e:
+        print("x3 ENGINE NOT LOADED:", repr(e), flush=True); tok = model = None; ENGINE = None
 
 @spaces.GPU(duration=5)
 def _zerogpu_placeholder():                           # ZeroGPU Spaces need one decorated function; never called
@@ -75,7 +144,7 @@ def _admin_headers():
 http = httpx.Client(timeout=20, limits=httpx.Limits(max_keepalive_connections=20, keepalive_expiry=600))
 from concurrent.futures import ThreadPoolExecutor
 POOL = ThreadPoolExecutor(8)
-print("secret key format:", "ok" if SECRET.startswith(("sb_secret_", "eyJ")) else "UNEXPECTED (expected sb_secret_... or a service_role JWT)", flush=True)   # never print any part of the key
+print("secret key looks like:", (SECRET[:10] + "…") if SECRET.startswith(("sb_secret_", "eyJ")) else "UNEXPECTED FORMAT (expected sb_secret_… or a service_role JWT)", "| length", len(SECRET), flush=True)
 
 _auth_cache = {}
 _JWKS = {"t": 0.0, "keys": {}}
@@ -125,8 +194,18 @@ def db(method: str, table: str, params=None, body=None, prefer=None):
     r.raise_for_status()
     return r.json() if r.content else None
 
-# ---------------------------------------------------------------- generation
-import collections
+# ---------------------------------------------------------------- generation (GPU)
+from transformers import StoppingCriteria, StoppingCriteriaList
+class _StopWhenSet(StoppingCriteria):
+    def __init__(self, ev): self.ev = ev
+    def __call__(self, input_ids, scores, **kw): return torch.full((input_ids.shape[0],), self.ev.is_set(), dtype=torch.bool, device=input_ids.device)
+
+
+import re as _re
+_LOOP = _re.compile(r"(.{30,200}?)\1\1$", _re.S)
+def _looping(s: str) -> bool:
+    """True if the end of s is the same 30-200 char chunk repeated 3 times"""
+    return bool(_LOOP.search(s[-700:]))
 
 def _dedupe_loop(text: str) -> str:
     """cut a repeating tail down to a single copy"""
@@ -136,12 +215,176 @@ def _dedupe_loop(text: str) -> str:
         else: break
     return text
 
+def _answer_part(text: str):
+    """(has_think, answer_text). answer_text is what follows </think> (or the whole text when there is no thinking)"""
+    if "<think>" not in text and "</think>" not in text: return False, text.strip()
+    if "</think>" not in text: return True, ""
+    return True, text.split("</think>", 1)[1].strip()
+
+def _fix_tags(text: str) -> str:
+    if "</think>" in text and "<think>" not in text: text = "<think>\n" + text.lstrip()       # model forgot the opening tag
+    return text
+
+LLM_LOCK = threading.Lock()
+# ---- per-chat KV cache: the model's attention memory for each recent chat is kept, so a follow-up only reads the NEW text instead of the whole chat again
+import collections, ctypes
+KV_ON = os.environ.get("XENON_KV", "1") == "1"
+KV_STORE = collections.OrderedDict()                  # (user, chat) -> (token ids, raw KV bytes, last used)
+KV_TTL = 20 * 60                                      # a chat's saved memory is dropped after 20 idle minutes
+def _kv_expire():
+    now = time.time()
+    for k in [k for k, v in KV_STORE.items() if now - v[2] > KV_TTL]: KV_STORE.pop(k, None)
+def kv_forget_user(uid):
+    for k in [k for k in KV_STORE if k[0] == uid]: KV_STORE.pop(k, None)
+KV_MAX_BYTES = int(float(os.environ.get("XENON_KV_MB", "1500")) * 1e6); KV_MAX_ITEMS = 40
+def _common(a, b):
+    n = min(len(a), len(b)); i = 0
+    while i < n and a[i] == b[i]: i += 1
+    return i
+def _kv_save(ckey):
+    try:
+        import llama_cpp
+        n = int(llm.n_tokens)
+        if n < 64: return
+        ctx = llm._ctx.ctx; size = llama_cpp.llama_state_seq_get_size(ctx, 0)
+        buf = (ctypes.c_uint8 * size)()
+        if llama_cpp.llama_state_seq_get_data(ctx, buf, size, 0) == 0: return
+        _kv_expire(); KV_STORE.pop(ckey, None); KV_STORE[ckey] = (llm.input_ids[:n].tolist(), bytes(buf), time.time())
+        while len(KV_STORE) > KV_MAX_ITEMS or sum(len(v[1]) for v in KV_STORE.values()) > KV_MAX_BYTES:
+            KV_STORE.popitem(last=False)
+    except Exception as e:
+        print("kv save failed:", repr(e)[:160], flush=True)
+def _kv_prepare(ckey, input_ids):
+    """make the model's memory hold as much of THIS prompt as possible. returns how many prompt tokens are already in memory"""
+    try:
+        import llama_cpp
+        cur = _common(llm.input_ids[:int(llm.n_tokens)].tolist(), input_ids[:-1])
+        _kv_expire(); ent = KV_STORE.get(ckey)
+        if ent is not None:
+            ep = _common(ent[0], input_ids[:-1])
+            if ep > cur + 32:                         # the saved chat state matches more of this prompt than what is loaded now
+                ids, raw = ent[0], ent[1]
+                llm._ctx.kv_cache_clear()
+                arr = (ctypes.c_uint8 * len(raw)).from_buffer_copy(raw)
+                if llama_cpp.llama_state_seq_set_data(llm._ctx.ctx, arr, len(raw), 0) == 0:
+                    llm._ctx.kv_cache_clear(); llm.n_tokens = 0; return 0
+                llm.input_ids[:len(ids)] = ids; llm.n_tokens = len(ids)
+                return ep
+        return cur
+    except Exception as e:
+        print("kv prepare failed:", repr(e)[:160], flush=True); return 0
+
+def _generate_llama(input_ids, temperature, top_p, max_new, stop_ev, ckey=None):
+    import queue
+    q = queue.Queue(); gone = threading.Event(); DONE = object()
+    def work():                                       # runs in its own thread, so the lock is ALWAYS released, even if the client vanished
+        try:
+            with LLM_LOCK:
+                n = 0; t0 = time.perf_counter(); first = None; recent = []
+                reuse = _kv_prepare(ckey, input_ids) if (KV_ON and ckey is not None) else 0
+                for t in llm.generate(input_ids, temp=temperature, top_p=top_p, top_k=40 if temperature > 0 else 1, repeat_penalty=1.05, reset=True):
+                    if first is None: first = time.perf_counter()
+                    if t == EOS or n >= max_new or stop_ev.is_set() or gone.is_set(): break
+                    n += 1; q.put(("tok", t)); recent.append(t)
+                    if n % 24 == 0 and n >= 96 and _looping(tok.decode(recent[-260:], skip_special_tokens=True)): break      # stuck repeating: stop instead of running to the limit
+                if KV_ON and ckey is not None:
+                    _kv_save(ckey)
+                    print(f"kv: prompt {len(input_ids)} tok, reused {reuse}, read {len(input_ids) - reuse} new, first token after {((first or t0) - t0) * 1000:.0f} ms | saved chats {len(KV_STORE)}", flush=True)
+                q.put(("end", {"tokens": n, "tps": round(n / max(1e-6, time.perf_counter() - (first or t0)), 1) if n > 1 else 0.0}))
+        except Exception as ex:
+            q.put(("err", repr(ex)))
+        finally:
+            q.put((DONE, None))
+    threading.Thread(target=work, daemon=True).start()
+    gen = []; sent = ""
+    try:
+        while True:
+            kind, val = q.get()
+            if kind is DONE: break
+            if kind == "tok":
+                gen.append(val); text = tok.decode(gen, skip_special_tokens=True)
+                if len(text) > len(sent) and not text.endswith("\ufffd"): yield ("delta", text[len(sent):]); sent = text
+            elif kind == "end":
+                text = tok.decode(gen, skip_special_tokens=True)
+                if len(text) > len(sent): yield ("delta", text[len(sent):])
+                val["ids"] = gen; yield ("done", val)
+            elif kind == "err": raise RuntimeError(val)
+    finally:
+        gone.set()                                    # consumer finished or disconnected: tell the worker to stop
+
+def _generate_cpu(input_ids: list, temperature: float, top_p: float, max_new: int, stop_ev, ckey=None):
+    if llm is not None:
+        yield from _generate_llama(input_ids, temperature, top_p, max_new, stop_ev, ckey); return
+    yield from _generate_torch(input_ids, temperature, top_p, max_new, stop_ev)
+
+def _generate_torch(input_ids: list, temperature: float, top_p: float, max_new: int, stop_ev):
+    ids = torch.tensor([input_ids])
+    streamer = TextIteratorStreamer(tok, skip_prompt=True, skip_special_tokens=True)
+    kw = dict(input_ids=ids, attention_mask=torch.ones_like(ids), max_new_tokens=max_new, streamer=streamer,
+              eos_token_id=EOS, pad_token_id=PAD, repetition_penalty=1.05, stopping_criteria=StoppingCriteriaList([_StopWhenSet(stop_ev)]))
+    if temperature > 0:
+        kw.update(do_sample=True, temperature=temperature, top_p=top_p)
+    else:
+        kw.update(do_sample=False)
+    out = {}
+    def run():
+        with torch.no_grad():
+            out["seq"] = model.generate(**kw)[0].cpu()
+    t0 = time.perf_counter(); first = None
+    th = threading.Thread(target=run, daemon=True); th.start()
+    for piece in streamer:
+        if first is None:
+            first = time.perf_counter()
+        if piece:
+            yield ("delta", piece)
+    th.join()
+    gen = out["seq"][len(input_ids):].tolist()
+    n = sum(1 for t in gen if t not in (EOS, PAD))
+    dt = max(1e-6, time.perf_counter() - (first or t0))
+    yield ("done", {"tokens": n, "tps": round(n / dt, 1) if n > 1 else 0.0, "ids": gen})
+
 # ---------------------------------------------------------------- API
 app = Server(title="XenonLM")
 
+def _build_ids(msgs):
+    chat = [{"role": m["role"], "content": m["content"]} for m in msgs]
+    text = tok.apply_chat_template(chat, add_generation_prompt=True, tokenize=False)
+    return [int(t) for t in tok(text, add_special_tokens=False)["input_ids"]]
 
+XENON_X2 = os.environ.get("XENON_FORMAT", "v3") == "x2"           # x2 = plain Xenon: long system prompt + " Thinking: base/high." suffix
+XENON_X3 = os.environ.get("XENON_FORMAT", "v3") in ("x3", "nano")          # x3 / nano
+XENON_V4 = os.environ.get("XENON_FORMAT", "v3") in ("v4", "x2", "x3", "nano")           # v4 = system line carries "Web search is on/off", tool turns allowed
 import search as websearch
-SEARCH_OK = websearch.ENABLED
+SEARCH_OK = XENON_V4 and websearch.ENABLED
+SYSTEM_TXT = "You are Xenon, a small, friendly AI assistant. You explain things clearly in simple words."
+if XENON_X2: SYSTEM_TXT = open(os.path.join(os.path.dirname(os.path.abspath(__file__)), "x2_system.txt"), encoding="utf-8").read().strip()
+
+def _build_ids_v4(msgs, web_on, level="base"):
+    """Same text layout the v4 model was trained on. Rows with a saved search are expanded into: assistant <search> call, web block, assistant answer (last 2 only)."""
+    keep = {id(m) for m in [m for m in msgs if m.get("search")][-2:]}
+    s = f"<|im_start|>system\n{SYSTEM_TXT}{' Web search is on.' if web_on else ' Web search is off.'}{(' Thinking: ' + level + '.') if XENON_X2 else ''}<|im_end|>\n"
+    for m in msgs:
+        if m["role"] == "assistant" and m.get("search") and id(m) in keep:
+            se = m["search"]; s += f"<|im_start|>assistant\n<search>{se['query']}</search><|im_end|>\n<|im_start|>web\n{websearch.format_block(se.get('results') or [])}<|im_end|>\n"
+        s += f"<|im_start|>{m['role']}\n{m['content']}<|im_end|>\n"
+    s += "<|im_start|>assistant\n"
+    return [int(t) for t in tok(s, add_special_tokens=False)["input_ids"]]
+
+def _plain_stream(ids, temperature, top_p, max_new, stop_ev, ckey=None):
+    """generate; hold back the first few characters so a '<search>…' call is never shown to the user. yields ('delta',txt) / ('search',query) / ('end',stats,text)"""
+    acc = ""; mode = None; stats = None
+    for kind, val in _generate_cpu(ids, temperature, top_p, max_new, stop_ev, ckey):
+        if kind == "delta":
+            acc += val
+            if mode is None and len(acc.lstrip()) >= 8:
+                mode = "search" if acc.lstrip().startswith("<search>") else "text"
+                if mode == "text": yield ("delta", acc)
+            elif mode == "text": yield ("delta", val)
+        else: stats = val
+    if mode is None and acc: yield ("delta", acc)
+    m = re.match(r"\s*<search>(.*?)</search>", acc, re.S) if acc.lstrip().startswith("<search>") else None
+    if m: yield ("search", m.group(1).strip(), stats, acc)
+    else: yield ("end", stats, acc)
 
 def _save_reply(uid, chat_id, text, stats, search_info, context, full, regen):
     """one call to the database: checks the chat is yours, (re)writes the reply, updates the chat"""
@@ -156,14 +399,25 @@ def _save_reply(uid, chat_id, text, stats, search_info, context, full, regen):
     print(f"chat timing: save {(time.perf_counter() - t0) * 1000:.0f} ms", flush=True)
     return rid
 
+import zoneinfo, datetime
+def _clean_ctx(s, n): return re.sub(r"[\r\n\t<>|`]", " ", str(s or ""))[:n].strip()
+def _x3_context(now, tz, place):
+    tz = _clean_ctx(tz, 40)
+    try: zi = zoneinfo.ZoneInfo(tz)
+    except Exception: tz = "UTC"; zi = zoneinfo.ZoneInfo("UTC")
+    return {"time": _clean_ctx(now, 40) or datetime.datetime.now(zi).strftime("%a %d %b %Y, %I:%M %p"), "tz": tz, "place": _clean_ctx(place, 80) or tzplace.place(tz)}
 def _eng(model_id): return ENGINES.get(str(model_id or "")[:40], ENGINE)
-def _prompt_len(msgs, eng):
-    """tokens of the prompt the engine will build (the Nano format has no system prompt and no tool block)"""
+def _x3_prompt_len(msgs, web_on, thinking, now, tz, place, eng=None):
+    eng = eng or ENGINE
+    ctx = _x3_context(now, tz, place); level = "high" if str(thinking).lower() == "high" else "mid"
     hist = [{"role": m["role"], "content": m["content"]} for m in msgs]
-    return range(eng.count(eng.render(hist)))                       # only its length is used
+    text = eng.render([{"role": "system", "content": engine_x3.sys_text(ctx, web_on, level)}] + hist, tools=[engine_x3.TOOL] if web_on else None, think=False)
+    return range(eng.count(text))                                   # only its length is used
 
-def _gen_reply(X, uid, chat_id, msgs, web_on, max_reply, eng):
-    """generation: yields stream events; leaves text/stats/search_info in X for the shared tail of chat()"""
+def _gen_x3(X3, uid, chat_id, msgs, web_on, thinking, now, tz, place, max_reply, eng=None):
+    eng = eng or ENGINE
+    """generation for the x3 format: yields stream events; leaves text/stats/search_info in X3 for the shared tail of chat()"""
+    ctx = _x3_context(now, tz, place); level = "high" if str(thinking).lower() == "high" else "mid"
     hist = [{"role": m["role"], "content": m["content"]} for m in msgs]
     stop_ev = threading.Event(); STOP[(uid, chat_id)] = stop_ev; found = {}
     def search_fn(q):
@@ -172,13 +426,13 @@ def _gen_reply(X, uid, chat_id, msgs, web_on, max_reply, eng):
         return [{"title": r["title"], "url": r["url"], "content": r["snippet"], "published": None} for r in res], err
     text = ""; info = {}; t0 = time.perf_counter()
     with eng.lock:
-        for kind, val in eng.respond(hist, {}, web_on, "mid", search_fn, stop_ev, max_reply=max(16, min(int(max_reply), MAX_REPLY if eng is ENGINE else SECOND_MAX_REPLY)), temperature=0.3):
+        for kind, val in eng.respond(hist, ctx, web_on, level, search_fn, stop_ev, max_reply=max(16, min(int(max_reply), MAX_REPLY if eng is ENGINE else SECOND_MAX_REPLY)), temperature=0.3):
             if kind == "delta": text += val; yield json.dumps({"t": "delta", "v": val})
             elif kind == "status": yield json.dumps({"t": "status", "v": val})
             elif kind == "end": info = val
     n = len(eng.tok(text, add_special_tokens=False)["input_ids"]); dt = max(0.01, time.perf_counter() - t0)
-    X["text"] = text; X["stop_ev"] = stop_ev; X["shown"] = text; X["stats"] = {"tokens": n, "tps": round(n / dt, 1), "ids": range(n)}
-    X["search_info"] = {"query": found.get("query") or "", "results": found.get("results") or []} if info.get("searched") else None
+    X3["text"] = text; X3["stop_ev"] = stop_ev; X3["shown"] = text; X3["stats"] = {"tokens": n, "tps": round(n / dt, 1), "ids": range(n)}
+    X3["search_info"] = {"query": found.get("query") or "", "results": found.get("results") or []} if info.get("searched") else None
 
 UUID_RE = re.compile(r"[0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{12}")
 RATE_HITS = collections.defaultdict(collections.deque)
@@ -238,8 +492,8 @@ def _chat_inner(access_token: str, chat_id: str, regenerate: bool = False, tempe
             yield json.dumps({"t": "error", "v": "Chat not found."}); return
         if OFFLINE:
             yield json.dumps({"t": "error", "v": "Xenon isn't available right now. Please check back soon."}); return
-        if ENGINE is None:
-            yield json.dumps({"t": "error", "v": "Xenon isn't available yet. Check back soon!"}); return
+        if model is None:
+            yield json.dumps({"t": "error", "v": "Xenon Lite isn't uploaded yet. Check back soon!"}); return
         fast = bool(history)
         if fast:
             try: msgs = _parse_history(history)
@@ -264,27 +518,57 @@ def _chat_inner(access_token: str, chat_id: str, regenerate: bool = False, tempe
                 db("DELETE", "messages", {"id": f"eq.{msgs[-1]['id']}", "user_id": f"eq.{uid}"}); msgs = msgs[:-1]
             if not msgs or msgs[-1]["role"] != "user":
                 yield json.dumps({"t": "error", "v": "Nothing to reply to."}); return
-        _cap = MAX_REPLY if _eng(model_id) is ENGINE else SECOND_MAX_REPLY
+        _cap = MAX_REPLY if not XENON_X3 or _eng(model_id) is ENGINE else SECOND_MAX_REPLY
         max_reply = max(16, min(int(max_reply), _cap)); temperature = max(0.0, min(float(temperature), 1.5)); top_p = max(0.05, min(float(top_p), 1.0))
         web_on = bool(web) and SEARCH_OK
-        eng = _eng(model_id); ctx_win = int(getattr(eng, "ctx", CTX)) if eng is not ENGINE else CTX     # the 412M has a 512-token window
-        ids = _prompt_len(msgs, eng)
-        if len(ids) + (MAX_REPLY if eng is ENGINE else 0) > ctx_win:      # the 412M engine drops old turns to fit, so only a single over-long message locks the chat; the 154M needs room for a full reply -> lock, never cut
+        eng = _eng(model_id) if XENON_X3 else None; ctx_win = int(getattr(eng, "ctx", CTX)) if XENON_X3 and eng is not ENGINE else CTX     # the 412M has a 512-token window
+        ids = _x3_prompt_len(msgs, web_on, thinking, now, tz, place, eng) if XENON_X3 else (_build_ids_v4(msgs, web_on, "high" if str(thinking).lower() == "high" else "base") if XENON_V4 else _build_ids(msgs))
+        if len(ids) + (MAX_REPLY if eng is ENGINE or eng is None else 0) > ctx_win:      # the 412M engine drops old turns to fit, so only a single over-long message locks the chat                  # not enough room for a full-length reply -> lock, never cut
             POOL.submit(db, "PATCH", "chats", {"id": f"eq.{chat_id}", "user_id": f"eq.{uid}"}, {"status": "full", "context_tokens": len(ids)})
             yield json.dumps({"t": "full"}); return
-        X = {}
-        yield from _gen_reply(X, uid, chat_id, msgs, web_on, max_reply, eng)
-        text, stats, stop_ev, search_info, shown = X["text"], X["stats"], X["stop_ev"], X["search_info"], X["shown"]
+        if XENON_X3:
+            X3 = {}
+            yield from _gen_x3(X3, uid, chat_id, msgs, web_on, thinking, now, tz, place, max_reply, eng)
+            text, stats, stop_ev, search_info, shown = X3["text"], X3["stats"], X3["stop_ev"], X3["search_info"], X3["shown"]; first_gen = []; prompt = ids
+        else:
+            text = ""; stats = None; stop_ev = threading.Event(); STOP[(uid, chat_id)] = stop_ev
+            search_info = None; prompt = ids; first_gen = []
+            for item in _plain_stream(ids, temperature, top_p, max_reply, stop_ev, (uid, chat_id)):
+                if item[0] == "delta": text += item[1]; yield json.dumps({"t": "delta", "v": item[1]})
+                elif item[0] == "search":
+                    _, query, st, acc = item; first_gen = st["ids"] if st else []
+                    yield json.dumps({"t": "status", "v": "Searching the web…"})
+                    if web_on: results, err = websearch.web_search(uid, query)
+                    else: results, err = [], "search unavailable"
+                    search_info = {"query": query, "results": results}
+                    blockt = websearch.format_block(results, err)
+                    tail = [int(t) for t in tok(f"<|im_end|>\n<|im_start|>web\n{blockt}<|im_end|>\n<|im_start|>assistant\n", add_special_tokens=False)["input_ids"]]
+                    prompt = ids + first_gen + tail; stats = st
+                    yield json.dumps({"t": "status", "v": ""})
+                    for kind, val in _generate_cpu(prompt, temperature, top_p, max_reply, stop_ev, (uid, chat_id)):
+                        if kind == "delta": text += val; yield json.dumps({"t": "delta", "v": val})
+                        else: stats = {"tokens": val["tokens"], "tps": val["tps"], "ids": val["ids"]}
+                else: stats = item[1]
+            has_think, ans = _answer_part(_fix_tags(text))
+            if has_think and not ans and not stop_ev.is_set():          # it stopped after thinking without an answer: close the thought and let it answer
+                close = "" if "</think>" in text else "\n</think>\n"
+                if close: text += close; yield json.dumps({"t": "delta", "v": close})
+                more = ""
+                for kind, val in _generate_cpu(prompt + stats["ids"] + ([int(t) for t in tok(close, add_special_tokens=False)["input_ids"]] if close else []), temperature, top_p, 220, stop_ev, (uid, chat_id)):
+                    if kind == "delta": more += val; text += val; yield json.dumps({"t": "delta", "v": val})
+                    else: stats = {"tokens": stats["tokens"] + val["tokens"], "tps": stats["tps"], "ids": stats["ids"] + val["ids"]}
+                if not more.strip():
+                    lost = "Sorry, I lost my train of thought. Please try again."; text += lost; yield json.dumps({"t": "delta", "v": lost})
         STOP.pop((uid, chat_id), None)
         if stop_ev.is_set() and not text.strip():                    # stopped before the first word: nothing to keep
             yield json.dumps({"t": "stopped"}); return
-        shown = text; text = _dedupe_loop(text).strip() or "…"
+        shown = text; text = _dedupe_loop(_fix_tags(text)).strip() or "…"
         extra = {}
         if search_info is not None:                                  # the Sources line can only name domains that were really in the results
             text, used = websearch.verify_sources(text, search_info["results"])
             search_info["sources"] = used or []; extra["search"] = search_info
         T_gen = time.perf_counter()
-        context = len(ids) + len(stats["ids"])
+        context = len(ids) + len(first_gen) + len(stats["ids"])
         full = context + 1 + MAX_REPLY > CTX
         if fast:                                                     # show the reply as finished right away; the save (one far-away round trip) follows
             done = {"t": "done", "tokens": stats["tokens"], "tps": stats["tps"], "context": context, "full": full, **extra, **({"final": text} if text != shown.strip() else {})}
@@ -390,15 +674,20 @@ def crop_avatar(access_token: str, b64: str, x: float, y: float, size: float) ->
         return "ERR Couldn't read this image."
 
 # ---------------------------------------------------------------- speech to text (faster-whisper on the CPU). Audio is decoded in memory and never stored.
-STT = {"model": None, "err": None}; STT_LOCK = threading.Lock(); STT_HITS = collections.defaultdict(collections.deque)
+STT = {"model": None, "file": None, "err": None}; STT_LOCK = threading.Lock(); STT_HITS = collections.defaultdict(collections.deque)
 def _stt_load():
+    """two models: a small, quick one for dictation and Live talk (about 2.5x faster than small.en, on a 6 s clip: 0.85 s vs 2.1 s on 2 threads, same words),
+    and small.en for audio files, where songs and long recordings need the better ear. Threads follow the CPUs the Space really has."""
     try:
         from faster_whisper import WhisperModel
-        t0 = time.perf_counter()
-        STT["model"] = WhisperModel(os.environ.get("XENON_STT", "small.en"), device="cpu", compute_type="int8", cpu_threads=int(os.environ.get("XENON_STT_THREADS", "6")))
         import numpy as np
+        t0 = time.perf_counter(); th = int(os.environ.get("XENON_STT_THREADS", str(max(1, min(4, os.cpu_count() or 2)))))
+        STT["model"] = WhisperModel(os.environ.get("XENON_STT_FAST", "base.en"), device="cpu", compute_type="int8", cpu_threads=th)
         list(STT["model"].transcribe(np.zeros(16000, dtype=np.float32), language="en", beam_size=1, vad_filter=False)[0])        # warm-up run
-        print(f"speech-to-text ready in {time.perf_counter() - t0:.0f}s", flush=True)
+        print(f"speech-to-text (fast) ready in {time.perf_counter() - t0:.0f}s", flush=True)
+        STT["file"] = WhisperModel(os.environ.get("XENON_STT", "small.en"), device="cpu", compute_type="int8", cpu_threads=th)
+        list(STT["file"].transcribe(np.zeros(16000, dtype=np.float32), language="en", beam_size=1, vad_filter=False)[0])
+        print(f"speech-to-text (files) ready in {time.perf_counter() - t0:.0f}s", flush=True)
     except Exception as e:
         STT["err"] = repr(e)[:200]; print("speech-to-text unavailable:", STT["err"], flush=True)
 threading.Thread(target=_stt_load, daemon=True).start()
@@ -435,7 +724,7 @@ def transcribe(access_token: str, b64: str, mode: str = "dictation") -> str:
         with STT_LOCK:
             t0 = time.perf_counter()
             # dictation: skip silence (voice activity filter). audio FILES (songs, interviews, music with a singer): no filter, so sung words are not thrown away as "not speech"
-            segs, _ = STT["model"].transcribe(audio, language="en", beam_size=1, vad_filter=(mode != "file"), condition_on_previous_text=False, temperature=0.0)
+            segs, _ = (STT["file"] if mode == "file" and STT["file"] is not None else STT["model"]).transcribe(audio, language="en", beam_size=1, vad_filter=(mode != "file"), condition_on_previous_text=False, temperature=0.0)
             segs = [sg for sg in segs if not (mode == "file" and sg.no_speech_prob > 0.6 and sg.avg_logprob < -0.7)]        # no-filter mode: still drop what the model itself says is probably not speech
             text = _clean_stt(" ".join(sg.text.strip() for sg in segs))
             if mode == "file" and n / 16000 > 4 and len(text.split()) < 2: text = ""                                       # a long audio that yields one stray word is music or noise
@@ -523,6 +812,7 @@ def delete_account(access_token: str, password: str) -> str:
         if names: http.request("DELETE", f"{SUPABASE_URL}/storage/v1/object/avatars", headers=_admin_headers(), json={"prefixes": names})
         d = http.delete(f"{SUPABASE_URL}/auth/v1/admin/users/{uid}", headers=_admin_headers())      # chats, messages and the profile go with the user (cascade)
         if d.status_code >= 300: print("delete user failed:", d.status_code, d.text[:200], flush=True); return "ERR Couldn't delete the account. Try again."
+        kv_forget_user(uid)
         for k in [k for k, h in _auth_cache.items() if h[0] == uid]: _auth_cache.pop(k, None)
         return "OK"
     except Exception as e:

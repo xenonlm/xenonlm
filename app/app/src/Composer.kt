@@ -103,12 +103,12 @@ class Composer(ctx: Context) : FrameLayout(ctx) {
         if (generating == g) return; generating = g; if (g) micMode = false
         sendIco.setIcon(if (g) "stop" else "up"); sendIco.fillMode(g); sendIco.resize(if (g) 14 else 20); if (g) talk.visibility = GONE
     }
-    fun showEdit(on: Boolean) { val was = editRow.visibility == VISIBLE; editRow.visibility = if (on) VISIBLE else GONE; if (on && !was) Motion.arrive(editRow) }
+    fun showEdit(on: Boolean) { val was = editRow.visibility == VISIBLE; editRow.visibility = if (on) VISIBLE else GONE; if (on && !was) Motion.fadeIn(editRow) }        // fade only: sliding it would move the text under your finger
     fun showChip(name: String, sub: String, bad: Boolean = false) {
         attach.removeAllViews(); val chip = FileChip(context, name, sub, bad); chip.maxChipWidth(context.resources.displayMetrics.widthPixels - context.px(60f))
         attach.addView(chip, LinearLayout.LayoutParams(WRAP, WRAP)); val x = chipX { onChipRemove() }
         chip.addView(x, LinearLayout.LayoutParams(context.px(24f), context.px(24f)).apply { leftMargin = context.px(8f); rightMargin = -context.px(4f) })
-        if (attach.visibility != VISIBLE) { attach.visibility = VISIBLE; Motion.arrive(attach) }
+        if (attach.visibility != VISIBLE) { attach.visibility = VISIBLE; Motion.fadeIn(attach) }
     }
     fun clearChip() { attach.removeAllViews(); attach.visibility = GONE }
     fun setText(s: String) { input.setText(s); input.setSelection(input.text.length) }

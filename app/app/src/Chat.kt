@@ -333,6 +333,15 @@ class MainView(private val ctx: Context, private val pf: Platform) : Shell(ctx),
 
     // ---- Read aloud: one reply at a time; tapping the same one again stops it
     private var say: Speaker? = null; private var sayMsg: Msg? = null; private var sayIco: Ico? = null
+    override fun rating(m: Msg) = Feedback.rating(m.id)
+    override fun rate(m: Msg, up: Boolean) {
+        if (m.id == null) return; val now = Feedback.rating(m.id); val title = App.chat(App.chatId)?.title ?: ""
+        when {
+            now != 0 && (now > 0) == up -> { Feedback.clear(m); refreshList() }                                     // the same thumb again takes it back
+            up -> { Feedback.save(title, App.messages, m, 1, ""); refreshList() }
+            else -> { hideKeyboard(); Dialogs.dislike { note -> Feedback.save(title, App.messages, m, -1, note); refreshList(); Toaster.show("Saved on this phone") } }
+        }
+    }
     override fun speaking(m: Msg) = sayMsg === m
     override fun speak(m: Msg, ico: Ico) {
         val was = sayMsg; hush(); if (was === m) return
@@ -437,10 +446,11 @@ class MainView(private val ctx: Context, private val pf: Platform) : Shell(ctx),
     // ---- editing
     override fun edit(m: Msg) {
         if (App.busy) return; val f = Fmt.FILE_RE.find(m.content)
-        App.editing = m; App.editPrefix = f?.value ?: ""; clearFile(); composer.showEdit(true)
+        App.editing = m; App.editPrefix = f?.value ?: ""; clearFile()
+        composer.setText(m.content.substring(App.editPrefix.length)); composer.showEdit(true)                          // text first, so the box takes its final shape in one layout pass
         if (f != null) { composer.showChip(f.groupValues[1], "attached"); composer.onChipRemove = { App.editPrefix = ""; clearFile(); syncSend() } }
-        composer.setText(m.content.substring(App.editPrefix.length)); composer.input.requestFocus(); syncSend()
-        (ctx.getSystemService(Context.INPUT_METHOD_SERVICE) as android.view.inputmethod.InputMethodManager).showSoftInput(composer.input, 0)
+        composer.input.requestFocus(); syncSend()
+        composer.input.post { (ctx.getSystemService(Context.INPUT_METHOD_SERVICE) as android.view.inputmethod.InputMethodManager).showSoftInput(composer.input, 0) }      // the keyboard comes after the box has settled, not during it
     }
     private fun stopEdit() { App.editing = null; App.editPrefix = ""; clearFile(); composer.showEdit(false); composer.onChipRemove = { clearFile(); syncSend() }; composer.setText(""); syncSend() }
     private fun submitEdit(text: String) {
@@ -507,6 +517,7 @@ class MainView(private val ctx: Context, private val pf: Platform) : Shell(ctx),
         fun item(icon: String, label: String, color: Int, tap: () -> Unit) = LinearLayout(ctx).apply { orientation = LinearLayout.HORIZONTAL; gravity = Gravity.CENTER_VERTICAL; setPadding(ctx.px(16f), ctx.px(13f), ctx.px(16f), ctx.px(13f)); isClickable = true; pressFx()
             addView(Ico(ctx, icon, 20, 1.8f, color), LinearLayout.LayoutParams(ctx.px(20f), ctx.px(20f)).apply { rightMargin = ctx.px(12f) }); addView(text(ctx, label, 15f, color)); setOnClickListener { tap() } }
         fun bleed() = lp(MATCH, WRAP).apply { leftMargin = -ctx.px(10f); rightMargin = -ctx.px(10f) }
+        list.addView(item("share", "Share feedback file", Pal.MUTED) { Dialogs.shareFeedback() }, bleed())
         list.addView(item("link", "Privacy policy", Pal.MUTED) { pf.openUrl("${Cfg.SITE}/#privacy") }, bleed())
         list.addView(item("out", "Sign out", Pal.MUTED) { s.close { signOut() } }, bleed())
         list.addView(item("trash", "Delete account", Pal.DANGER) { s.close { deleteAccount() } }, bleed())
