@@ -40,6 +40,7 @@ object Pal {
     val DANGER get() = c(0xFFDC2626, 0xFFF87171)
     val INK get() = c(0xFFFFFFFF, 0xFF18181B)            // text on a TEXT-coloured fill
     val SCRIM get() = c(0x52000000, 0x99000000)
+    val DRAWER get() = c(0x08000000, 0x40000000)         // behind the sidebar: dims the chat to exactly RAISE, so the open sidebar and the chat are one surface split by a line
     val SEL get() = c(0xFFD4D4D8, 0xFF3F3F46)            // selected text
 }
 

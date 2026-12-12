@@ -58,9 +58,11 @@ class Engine:
             close = getattr(steps, "close", None)
             if close: close()                                                                   # stops the generation if the page left or the user pressed stop
         dt = time.perf_counter() - t0; ttft = (first - t0) if first else dt
+        self.decode_n = getattr(self, "decode_n", 0) + max(0, len(gen) - 1); self.decode_s = getattr(self, "decode_s", 0.0) + max(0.0, dt - ttft)     # for an honest tok/s, however short the reply
         print(f"nano reply: {len(gen)} tokens in {dt:.2f}s | first token {ttft * 1000:.0f} ms | decode {max(0, len(gen) - 1) / max(1e-6, dt - ttft):.0f} tok/s | prompt {len(ids)} tokens", flush=True)
         yield self.t.decode(gen)
     def respond(self, hist, ctx, web_on, level, search_fn, stop_ev, max_reply=160, temperature=0.3):
+        self.decode_n = 0; self.decode_s = 0.0
         if self.calc and hist and hist[-1]["role"] == "user":
             import calc
             ans = calc.answer(hist[-1]["content"])

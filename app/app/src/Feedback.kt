@@ -18,6 +18,7 @@ object Feedback {
         queue = File(c.applicationContext.filesDir, "feedback-waiting.jsonl")
         Prefs.str("rated")?.split(',')?.forEach { p -> val k = p.split(':'); if (k.size == 2) marks[k[0].toLongOrNull() ?: return@forEach] = k[1].toIntOrNull() ?: return@forEach }
     }
+    @JvmField var justRated: Long? = null                        // the thumb just tapped gets a small pop when its row is redrawn
     fun rating(id: Long?): Int = if (id == null) 0 else marks[id] ?: 0
     private fun remember(id: Long, r: Int) {
         marks.remove(id); if (r != 0) marks[id] = r; while (marks.size > 300) marks.remove(marks.keys.first())
@@ -30,7 +31,7 @@ object Feedback {
         val at = chat.indexOfFirst { it === m }.takeIf { it >= 0 } ?: chat.size - 1
         val msgs = if (r < 0) chat.filter { it.role == "user" || it.role == "assistant" } else chat.subList(Math.max(0, at - 1), at + 1)
         val j = JSONObject().put("rating", if (r > 0) "up" else "down").put("note", note.trim().take(1000)).put("chat", title.take(120))
-            .put("reply_number", chat.take(at + 1).count { it.role == "assistant" })
+            .put("reply_number", msgs.take(msgs.indexOfFirst { it === m } + 1).count { it.role == "assistant" })      // which reply in what is sent (not in the whole chat), so the reader can mark it
             .put("messages", JSONArray(msgs.map { JSONObject().put("role", it.role).put("text", it.content.take(20000)) }))
         io.execute { try { queue.appendText(j.toString() + "\n") } catch (_: Throwable) {}; flushNow() }
     }

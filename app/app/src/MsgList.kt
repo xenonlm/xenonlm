@@ -254,12 +254,12 @@ class AssistRow(ctx: Context, private val act: RowActions) : LinearLayout(ctx) {
         meta.removeAllViews()
         if (live && e != null) meta.addView(actButton(context, "redo", "Retry") { _, _ -> Live.onRetry?.invoke() })
         else if (!live) {
-            if (m.tps != null && m.tokens != null) meta.addView(text(context, "${fmtTps(m.tps!!)} tok/s · ${m.tokens} tokens${if (m.shown != null) " · translated" else ""}", 13f, Pal.FAINT).apply { setPadding(context.px(2f), 0, 0, 0) }, LayoutParams(WRAP, WRAP).apply { rightMargin = context.px(8f) })
+            if (m.tokens != null) meta.addView(text(context, "${if ((m.tps ?: 0.0) > 0.0) "${fmtTps(m.tps!!)} tok/s · " else ""}${m.tokens} tokens${if (m.shown != null) " · translated" else ""}", 13f, Pal.FAINT).apply { setPadding(context.px(2f), 0, 0, 0) }, LayoutParams(WRAP, WRAP).apply { rightMargin = context.px(8f) })
             meta.addView(actButton(context, "copy", "Copy") { b, ico -> act.copy(m.shown ?: Md.answerOf(m.content)) { ico.setIcon("check"); ico.tint = Pal.TEXT; b.postDelayed({ ico.setIcon("copy"); ico.tint = Pal.FAINT }, 1400) } })
             meta.addView(actButton(context, if (act.speaking(m)) "stop" else "speaker", "Read aloud") { _, ico -> act.speak(m, ico) }, LinearLayout.LayoutParams(context.px(32f), context.px(32f)).apply { leftMargin = context.px(2f) })
             for (up in listOf(true, false)) {
                 val on = act.rating(m) == (if (up) 1 else -1)
-                meta.addView(actButton(context, if (up) "thumb-up" else "thumb-down", if (up) "Good reply" else "Bad reply") { _, _ -> act.rate(m, up) }.also { b -> (b.getChildAt(0) as Ico).let { if (on) { it.fillMode(true); it.tint = Pal.TEXT } } }, LinearLayout.LayoutParams(context.px(32f), context.px(32f)).apply { leftMargin = context.px(2f) })
+                meta.addView(actButton(context, if (up) "thumb-up" else "thumb-down", if (up) "Good reply" else "Bad reply") { _, _ -> act.rate(m, up) }.also { b -> (b.getChildAt(0) as Ico).let { if (on) { it.fillMode(true); it.tint = Pal.TEXT; if (m.id != null && m.id == Feedback.justRated) { Feedback.justRated = null; it.post { Motion.pop(it) } } } } }, LinearLayout.LayoutParams(context.px(32f), context.px(32f)).apply { leftMargin = context.px(2f) })
             }
             if (isLast) meta.addView(actButton(context, "redo", "Regenerate") { _, _ -> act.regenerate() }, LinearLayout.LayoutParams(context.px(32f), context.px(32f)).apply { leftMargin = context.px(2f) })
             Play.htmlOf(m.content)?.let { page -> meta.addView(android.view.View(context), LinearLayout.LayoutParams(0, 1, 1f)); meta.addView(actButton(context, "download", "Download page") { _, _ -> Play.save(context, page) }) }

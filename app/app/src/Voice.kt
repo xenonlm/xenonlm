@@ -109,8 +109,10 @@ class Recorder {
  *  starts a turn when the voice is 10 dB over that for about 0.1 s, and ends it by itself once the voice falls back for 0.65 s:
  *  "back" means under a line a third of the way from the room to how loud you were speaking, so a loud room or a soft voice both work.
  *  The turn comes back as a WAV with 0.3 s from just before the first word. Level (0..1) is for the circle. Callbacks come on the audio thread. */
-class VoiceGate(private val onLevel: (Float) -> Unit, private val onUtterance: (ByteArray) -> Unit, private val onVoice: () -> Unit = {}, private val strict: Boolean = false) {
+class VoiceGate(private val onLevel: (Float) -> Unit, private val onUtterance: (ByteArray) -> Unit, private val onVoice: () -> Unit = {}, private val strict: Boolean = false, private val onPartial: ((ByteArray) -> Unit)? = null) {
     @Volatile private var running = false
+    /** set it to get one snapshot of the turn so far (the last 12 s at most) through onPartial, for live words on screen. It clears itself, so snapshots never pile up. */
+    @Volatile var snap = false
     @Suppress("MissingPermission")
     fun start(): Boolean {
         val rate = Recorder.RATE; val min = AudioRecord.getMinBufferSize(rate, AudioFormat.CHANNEL_IN_MONO, AudioFormat.ENCODING_PCM_16BIT)
@@ -140,6 +142,7 @@ class VoiceGate(private val onLevel: (Float) -> Unit, private val onUtterance: (
                         if (loud >= need) { talking = true; quiet = 0; voiced = 0; speech = sm; out.reset(); for (p in pre) out.write(p); pre.clear(); onVoice() }
                     } else {
                         out.write(bytes); voiced++
+                        if (snap && onPartial != null && voiced % 4 == 0) { snap = false; val all = out.toByteArray(); val keep = 12 * rate * 2; onPartial.invoke(Wav.encode(if (all.size > keep) all.copyOfRange(all.size - keep, all.size) else all)) }
                         if (sm > room + 10f) speech = speech * 0.9f + sm * 0.1f
                         val line = room + Math.max(6f, 0.35f * (speech - room))
                         quiet = if (sm < line) quiet + 1 else 0

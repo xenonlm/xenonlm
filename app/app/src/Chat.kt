@@ -61,7 +61,7 @@ class MainView(private val ctx: Context, private val pf: Platform) : Shell(ctx),
     private var avatarBmp: Bitmap? = null; private var netRetry: Runnable? = null; private var lastSync = 0L; private var syncN = 0
     private var rec: Recorder? = null; private var recId = 0; private var recTick: Runnable? = null
     private var renderPending = false; private var caretAnim: ValueAnimator? = null; private val supportShown = HashSet<String>(); private var draftT: Runnable? = null
-    private class Run(val m: Msg) { var finished = false }
+    private class Run(val m: Msg, val voice: Speaker?) { var finished = false }
     private val insetsCb: () -> Unit = { applyInsets() }
     override fun onDetachedFromWindow() { Insets.listeners.remove(insetsCb); caretAnim?.cancel(); super.onDetachedFromWindow() }
 
@@ -94,14 +94,13 @@ class MainView(private val ctx: Context, private val pf: Platform) : Shell(ctx),
         dock.addView(fullBanner, LinearLayout.LayoutParams(MATCH, WRAP).apply { bottomMargin = ctx.px(10f) }); composer.isClickable = true; dock.addView(composer, LinearLayout.LayoutParams(MATCH, WRAP))
         mainLayer.addView(dock, FrameLayout.LayoutParams(MATCH, WRAP, Gravity.BOTTOM))
         // shell parts
-        scrimView.setBackgroundColor(Pal.SCRIM); scrimView.visibility = GONE; scrimView.setOnClickListener { close() }
-        val shadowV = View(ctx).apply { background = android.graphics.drawable.GradientDrawable(android.graphics.drawable.GradientDrawable.Orientation.LEFT_RIGHT, intArrayOf(if (Pal.dark) 0x80000000.toInt() else 0x1F000000, 0)); visibility = INVISIBLE }
-        addView(mainLayer, LayoutParams(MATCH, MATCH)); addView(scrimView, LayoutParams(MATCH, MATCH)); addView(shadowV, LayoutParams(ctx.px(36f), MATCH, Gravity.START)); addView(sidebar, LayoutParams(ctx.px(280f), MATCH, Gravity.START)); this.shadow = shadowV
+        scrimView.setBackgroundColor(Pal.DRAWER); scrimView.visibility = GONE; scrimView.setOnClickListener { close() }
+        addView(mainLayer, LayoutParams(MATCH, MATCH)); addView(scrimView, LayoutParams(MATCH, MATCH)); addView(sidebar, LayoutParams(ctx.px(280f), MATCH, Gravity.START))      // no edge shadow: the dimmed chat and the sidebar share one tone, split by the sidebar's 1px line
         main_(); wire(); applyInsets(); Insets.listeners.add(insetsCb)
         dock.viewTreeObserver.addOnGlobalLayoutListener { val h = dock.height + ctx.px(8f); if ((bottomSpacer.layoutParams?.height ?: 0) != h) { list.footerH = h; bottomSpacer.layoutParams = android.widget.AbsListView.LayoutParams(MATCH, h) } }
         Host.dockTop = { dock.height }
     }
-    private fun main_() { this.main = mainLayer; this.scrim = scrimView; this.side = sidebar; onOpenChange = { o -> if (o) sidebar.render() } }
+    private fun main_() { this.main = mainLayer; this.scrim = scrimView; this.side = sidebar; onOpenChange = { o -> if (o) sidebar.render(); if (o) Bars.push(Pal.DRAWER) else Bars.pop(Pal.DRAWER) } }
     private fun hideKeyboard() { (ctx.getSystemService(Context.INPUT_METHOD_SERVICE) as android.view.inputmethod.InputMethodManager).hideSoftInputFromWindow(windowToken, 0); composer.input.clearFocus() }
 
     private fun applyInsets() {
@@ -233,16 +232,17 @@ class MainView(private val ctx: Context, private val pf: Platform) : Shell(ctx),
         val items = ArrayList<MenuItem>()
         if (App.editing == null) items.add(MenuItem("Upload a file", "file") { chooseFile() })
         if (App.editing == null) items.add(MenuItem("Send later", "clock") { scheduleFlow() })
-        if (Schedule.all().isNotEmpty()) items.add(MenuItem("Scheduled · ${Schedule.all().size}", "calendar") { Dialogs.scheduled { } })
         if (App.webAvail) items.add(MenuItem("Web search", "globe", kind = "switch", on = App.webOn(), closeOnTap = false) { sw -> Prefs.set("web", sw?.on == true) })
-        if (items.isNotEmpty()) { composer.plusOpen(true); Pop.show(composer.plus, items, above = true, minDp = 250, onClose = { composer.plusOpen(false) }) }
+        if (items.isNotEmpty()) { composer.plusOpen(true); Pop.show(composer, items, above = true, minDp = 250, gapDp = 8f, onClose = { composer.plusOpen(false) }) }        // above the whole box, never over what you are typing
     }
     // ---- scheduled messages: written now, sent at the chosen time in this chat
     private fun scheduleFlow() {
         val text = composer.text().trim(); if (text.isEmpty()) return Toaster.show("Type your message first")
         if (App.file != null) return Toaster.show("Files can't be scheduled")
+        hideKeyboard()                                                                  // the keyboard would cover the sheet's button
         Dialogs.schedule(text) { at ->
             if (!Schedule.add(ctx, App.chatId, text, at)) return@schedule Toaster.show("You can keep 20 scheduled messages")
+            sidebar.render()
             composer.setText(""); Cache.saveDraft(App.chatId, ""); syncSend(); hideKeyboard()
             Toaster.show("Scheduled for " + Schedule.label(at) + if (Notifier.canPost(ctx)) "" else ". Turn on notifications to be reminded if the app is closed")
         }
@@ -253,7 +253,7 @@ class MainView(private val ctx: Context, private val pf: Platform) : Shell(ctx),
         if (firing || !App.chatsLoaded || !Session.signedIn) return
         val due = Schedule.nextDue(System.currentTimeMillis()) ?: return
         if (talk != null || App.busy || App.generating || App.editing != null || composer.recording) return
-        firing = true; Schedule.remove(ctx, due.n); Notifier.clearDue(ctx)
+        firing = true; Schedule.remove(ctx, due.n); Notifier.clearDue(ctx); sidebar.render()
         val go = { val keep = composer.text(); composer.setText(due.text); langOk = due.text; send(); composer.setText(keep); firing = false; fireDue() }
         val want = due.chat
         if (want != null && App.chats.any { it.id == want }) { if (App.chatId != want) { openChat(want); waitLoaded(0, go) } else go() }
@@ -342,7 +342,7 @@ class MainView(private val ctx: Context, private val pf: Platform) : Shell(ctx),
     }
 
     // ---- Live talk: a full page that listens, asks in this chat, and speaks the answer
-    private var talk: Talk? = null; private var talkCb: ((String?) -> Unit)? = null; private var talkPart: ((String) -> Unit)? = null
+    private var talk: Talk? = null; private var talkCb: ((Boolean) -> Unit)? = null; private var talkVoice: Speaker? = null
     private fun startTalk() {
         if (talk != null) return
         if (App.generating || App.busy) return Toaster.show("Wait for this reply to finish")
@@ -350,42 +350,57 @@ class MainView(private val ctx: Context, private val pf: Platform) : Shell(ctx),
         warmUp()
         Perm.ask(Host.act, Manifest.permission.RECORD_AUDIO) { ok ->
             if (!ok) return@ask Toaster.show("Allow the microphone to talk")
-            hush(); hideKeyboard(); talk = Talk(ctx, { t, part, cb -> talkSend(t, part, cb) }, { stopGen() }) { talk = null; talkCb = null; talkPart = null }.also { it.open() }
+            hush(); hideKeyboard(); talk = Talk(ctx, { t, sp, cb -> talkSend(t, sp, cb) }, { stopGen() }) { talk = null; talkCb = null; talkVoice = null }.also { it.open() }
         }
     }
     /** a spoken turn goes in like a typed one (same chat, same saving); spoken text is already English, so no language check */
-    private fun talkSend(t: String, part: (String) -> Unit, cb: (String?) -> Unit) {
-        if (App.editing != null) return cb(null)
-        if (App.busy || App.generating) return waitIdle(t, part, cb, 0)               // you interrupted him: his reply is being stopped, then yours goes in
-        talkCb = cb; talkPart = part; langOk = t; composer.setText(t); send()
+    private fun talkSend(t: String, sp: Speaker, cb: (Boolean) -> Unit) {
+        if (App.editing != null) return cb(false)
+        if (App.busy || App.generating) return waitIdle(t, sp, cb, 0)               // you interrupted him: his reply is being stopped, then yours goes in
+        talkCb = cb; talkVoice = sp; langOk = t; composer.setText(t); send()
         if (!App.busy) talkDone(null)
     }
-    private fun waitIdle(t: String, part: (String) -> Unit, cb: (String?) -> Unit, n: Int) {
-        if (n > 40) return cb(null)                                                    // about 6 s: give up
-        if (!App.busy && !App.generating) return talkSend(t, part, cb)
+    private fun waitIdle(t: String, sp: Speaker, cb: (Boolean) -> Unit, n: Int) {
+        if (n > 40) return cb(false)                                                   // about 6 s: give up
+        if (!App.busy && !App.generating) return talkSend(t, sp, cb)
         if (App.generating) stopGen()
-        postDelayed({ if (talk != null) waitIdle(t, part, cb, n + 1) }, 150)
+        postDelayed({ if (talk != null) waitIdle(t, sp, cb, n + 1) }, 150)
     }
-    /** the reply so far goes to Live talk as it grows, so he starts speaking after his first sentence instead of after his last */
-    private fun talkDelta(content: String) { talkPart?.invoke(Md.split(content, true).answer) }
-    private fun talkDone(answer: String?) { val cb = talkCb ?: return; talkCb = null; talkPart = null; cb(answer) }
+    /** The server voices his reply inside the stream ("voice", then "audio" pieces, then "audio_end"), so no sentence needs a trip of its own.
+     *  With a server that does not, the app cuts the text and voices it piece by piece as before. */
+    private fun talkEvent(r: Run, ev: JSONObject, content: String) {
+        val sp = r.voice ?: return; if (sp !== talkVoice) return                     // a late piece of an interrupted reply never reaches the next one
+        when (ev.optString("t")) {
+            "voice" -> sp.useClips()
+            "delta" -> if (!sp.clips) sp.feed(Md.split(content, true).answer, false)
+            "audio" -> sp.clip(ev.optString("text"), ev.optString("a"))
+            "audio_end" -> { sp.endClips(); talkVoice = null }
+        }
+    }
+    /** answer = the finished reply (null: none came). The voice may still be arriving after the text is done; the stream's end closes it. */
+    private fun talkDone(answer: String?) {
+        val cb = talkCb ?: return; talkCb = null; val sp = talkVoice
+        if (answer == null) { talkVoice = null; cb(false); return }
+        if (sp != null && !sp.clips) { sp.feed(answer, true); talkVoice = null }
+        cb(true)
+    }
+    private fun talkStreamEnd(r: Run) { val sp = r.voice ?: return; if (sp.clips) sp.endClips(); if (talkVoice === sp) talkVoice = null }
 
-    // ---- Read aloud: one reply at a time; tapping the same one again stops it
     private var say: Speaker? = null; private var sayMsg: Msg? = null; private var sayIco: Ico? = null
     override fun rating(m: Msg) = Feedback.rating(m.id)
     override fun rate(m: Msg, up: Boolean) {
         if (m.id == null) return; val now = Feedback.rating(m.id); val title = App.chat(App.chatId)?.title ?: ""
         when {
             now != 0 && (now > 0) == up -> { Feedback.clear(m); refreshList() }                                     // the same thumb again takes it back
-            up -> { Feedback.save(title, App.messages, m, 1, ""); refreshList() }
-            else -> { hideKeyboard(); Dialogs.dislike { note -> Feedback.save(title, App.messages, m, -1, note); refreshList(); Toaster.show("Thanks, sent") } }
+            up -> { Feedback.save(title, App.messages, m, 1, ""); Feedback.justRated = m.id; refreshList() }
+            else -> { hideKeyboard(); Dialogs.dislike { note -> Feedback.save(title, App.messages, m, -1, note); Feedback.justRated = m.id; refreshList(); Toaster.show("Thanks, sent") } }
         }
     }
     override fun speaking(m: Msg) = sayMsg === m
     override fun speak(m: Msg, ico: Ico) {
         val was = sayMsg; hush(); if (was === m) return
         val text = m.shown ?: Md.answerOf(m.content)
-        val sp = Speaker(ctx); say = sp; sayMsg = m; sayIco = ico; ico.setIcon("stop")
+        val sp = Speaker(ctx); say = sp; sayMsg = m; sayIco = ico; ico.setIcon("stop"); Motion.pop(ico)
         sp.onEnd = { e -> if (say === sp) { hush(); if (e != null) Toaster.show(e) } }
         sp.feed(text, true)
     }
@@ -437,20 +452,21 @@ class MainView(private val ctx: Context, private val pf: Platform) : Shell(ctx),
         setGenerating(true); refreshList(); list.toBottom()
         Tr.prepare(App.messages.filter { it !== m }) {
             m.tl = Tr.target(App.messages)
-            val run = Run(m); val hist = history(m); val web = App.webOn(); val cmod = currentModel(); val model = cmod.optString("id", "xenon-lite"); val mspace = cmod.optString("space").ifEmpty { null }; val mthink = levelOf(cmod); val mreply = Math.max(512, cmod.optInt("maxReply", 0)); genSpace = mspace
+            val run = Run(m, talkVoice); val hist = history(m); val web = App.webOn(); val cmod = currentModel(); val model = cmod.optString("id", "xenon-lite"); val mspace = cmod.optString("space").ifEmpty { null }; val mthink = levelOf(cmod); val mreply = Math.max(512, cmod.optInt("maxReply", 0)); genSpace = mspace
             Bg.stream {
                 val cid: String = try { prep?.invoke() ?: App.chatId!! } catch (e: Throwable) { Bg.ui { Live.clear(); App.messages.remove(m); refreshList(); setGenerating(false); App.busy = false; syncSend(); onPrepFail(e); talkDone(null) }; return@stream }
                 try {
-                    Api.chat(cid, regen, model, 0.7, 0.9, mreply, web, hist, mspace, mthink) { ev -> Bg.ui { onEvent(run, cid, ev) }; !run.finished || true }
-                    Bg.ui { if (!run.finished) finish(run, cid) }
-                } catch (e: Throwable) { Bg.ui { fail(run, e) } }
+                    Api.chat(cid, regen, model, 0.7, 0.9, mreply, web, hist, mspace, mthink, voice = run.voice != null) { ev -> Bg.ui { onEvent(run, cid, ev) }; !run.finished || true }
+                    Bg.ui { if (!run.finished) finish(run, cid); talkStreamEnd(run) }
+                } catch (e: Throwable) { Bg.ui { fail(run, e); talkStreamEnd(run) } }
             }
         }
     }
     private fun onEvent(r: Run, cid: String, ev: JSONObject) {
         val m = r.m
         when (ev.optString("t")) {
-            "delta" -> { val now = System.currentTimeMillis(); if (Live.t0 == 0L) Live.t0 = now; m.content += ev.optString("v"); if (Live.thought == 0L && m.content.contains("</think>")) Live.thought = now; scheduleRender(); if (talkPart != null) talkDelta(m.content) }
+            "delta" -> { val now = System.currentTimeMillis(); if (Live.t0 == 0L) Live.t0 = now; m.content += ev.optString("v"); if (Live.thought == 0L && m.content.contains("</think>")) Live.thought = now; scheduleRender(); talkEvent(r, ev, m.content) }
+            "voice", "audio", "audio_end" -> talkEvent(r, ev, m.content)
             "status" -> { val v = ev.optString("v"); if (v.isNotEmpty()) Live.status = v else { m.content = ""; Live.status = null }; scheduleRender() }
             "done" -> {
                 r.finished = true; ev.optJSONObject("search")?.let { m.search = it }
@@ -524,6 +540,7 @@ class MainView(private val ctx: Context, private val pf: Platform) : Shell(ctx),
     // ================================================================ sidebar: profile + settings
     /** Settings is one full page: the profile (photo, name), Notifications, App, then the account. The profile row and the gear both open it. */
     override fun settings() { close(); openSettings() }
+    override fun scheduled() { close(); Dialogs.scheduled { sidebar.render() } }
     override fun profile() { close(); openSettings() }
     fun onUpdateState(j: JSONObject) { sidebar.dot.visibility = if (j.optString("state") == "available") VISIBLE else GONE; Settings.listener?.invoke(j) }
     private fun openSettings() {

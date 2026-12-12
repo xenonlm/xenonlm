@@ -14,11 +14,11 @@
   <main>
     <header>
       <h1>Feedback</h1>
-      <div id="tools" hidden>
-        <button class="chip on" data-f="all">All</button><button class="chip" data-f="down">Bad</button><button class="chip" data-f="up">Good</button>
-        <button class="chip quiet" id="lock">Lock</button>
-      </div>
+      <button class="lock" id="lock" hidden title="Forget the key in this tab"><svg viewBox="0 0 24 24" aria-hidden="true"><rect x="5" y="10.5" width="14" height="10" rx="2.5"/><path d="M8.5 10.5V8a3.5 3.5 0 0 1 7 0v2.5"/><path d="M12 14.5v2.5"/></svg>Lock</button>
     </header>
+    <div id="tools" hidden>
+      <div class="filters" role="group" aria-label="Filter"><button class="chip on" data-f="all">All <span class="n"></span></button><button class="chip" data-f="down">Bad <span class="n"></span></button><button class="chip" data-f="up">Good <span class="n"></span></button></div>
+    </div>
     <form id="gate">
       <p>Enter the feedback key. It stays in this tab only and is gone when you close it.</p>
       <input id="key" type="password" autocomplete="off" autocapitalize="off" spellcheck="false" placeholder="Key" aria-label="Feedback key">

@@ -37,6 +37,10 @@ object Motion {
     const val CHANGE = 120L; const val ARRIVE = 180L; const val MOVE = 240L; const val WAIT = 1200L
     fun arrive(v: View) { v.animate().cancel(); v.alpha = 0f; v.translationY = v.context.fdp(4f); v.animate().alpha(1f).translationY(0f).setDuration(ARRIVE).setInterpolator(CURVE).setListener(null).start() }
     /** a backdrop arriving with its panel: fade only */
+    /** leaving: fade and sink 4 over 120 (Change), then `end` (it removes the view). Leaving is quicker than arriving, so nothing lingers. */
+    fun leave(v: View, end: () -> Unit) { v.animate().cancel(); v.isEnabled = false; v.animate().alpha(0f).translationY(v.context.fdp(4f)).setDuration(CHANGE).setInterpolator(CURVE).setListener(null).withEndAction(end).start() }
+    /** a small press-confirm for a toggled icon: dips to 80% and springs back */
+    fun pop(v: View) { v.animate().cancel(); v.scaleX = 0.8f; v.scaleY = 0.8f; v.animate().scaleX(1f).scaleY(1f).setDuration(ARRIVE).setInterpolator(android.view.animation.OvershootInterpolator(2.2f)).setListener(null).start() }
     fun fadeIn(v: View) { v.animate().cancel(); v.alpha = 0f; v.animate().alpha(1f).setDuration(ARRIVE).setInterpolator(CURVE).setListener(null).start() }
     /** Wait, eased like the website's keyframe: t in 0..1 -> 1 at the ends, .35 in the middle */
     fun level(t: Float): Float = 1f - 0.65f * ((1f - Math.cos(t * 2.0 * Math.PI).toFloat()) / 2f)
@@ -52,6 +56,16 @@ fun View.pulse() {
         override fun onViewDetachedFromWindow(v: View) { a?.cancel(); a = null; alpha = 1f }
     })
     if (isAttachedToWindow) a = Motion.pulse { alpha = it }
+}
+
+/** the phone's status and navigation bars take the colour of whatever dims the app (a sheet's scrim, the sidebar's), so the dim reaches the screen's edges */
+object Bars {
+    private val stack = ArrayList<Int>()
+    private fun mix(base: Int, scrim: Int, sh: Int, a: Float): Int = (((base shr sh) and 255) * (1f - a) + ((scrim shr sh) and 255) * a).toInt()
+    private fun over(base: Int, scrim: Int): Int { val a = (scrim ushr 24) / 255f; return Color.rgb(mix(base, scrim, 16, a), mix(base, scrim, 8, a), mix(base, scrim, 0, a)) }
+    private fun paint() { val c = stack.lastOrNull()?.let { over(Pal.BG, it) } ?: Pal.BG; try { val w = Host.act.window; w.statusBarColor = c; w.navigationBarColor = c; if (android.os.Build.VERSION.SDK_INT >= 29) w.isNavigationBarContrastEnforced = false } catch (_: Throwable) {} }
+    fun push(scrim: Int) { stack.add(scrim); paint() }
+    fun pop(scrim: Int) { stack.remove(scrim); paint() }
 }
 
 /** window insets in px (status bar / cutout, gesture bar, keyboard); screens subscribe and re-pad themselves */
@@ -142,6 +156,8 @@ fun roundIcon(ctx: Context, icon: String, sizeDp: Int = 36, iconDp: Int = 20, co
     val f = FrameLayout(ctx); val ico = Ico(ctx, icon, iconDp, strokeW, color)
     f.addView(ico, FrameLayout.LayoutParams(ctx.dp(iconDp), ctx.dp(iconDp), Gravity.CENTER)); f.tag = ico
     f.background = box(bg, 999f, ctx, stroke); f.isClickable = true; f.isFocusable = true; f.pressFx()
+    f.defaultFocusHighlightEnabled = false                                              // the system's square focus box on a round button: replaced by a round ring (keyboard and d-pad users)
+    f.foreground = android.graphics.drawable.StateListDrawable().apply { addState(intArrayOf(android.R.attr.state_focused), box(Color.TRANSPARENT, 999f, ctx, Pal.LINE_HI, 2f)) }
     f.layoutParams = LinearLayout.LayoutParams(ctx.dp(sizeDp), ctx.dp(sizeDp)); return f
 }
 
@@ -154,7 +170,7 @@ object Toaster {
         val t = text(ctx, msg, 14f, Pal.TEXT, weight = 500).apply { setPadding(ctx.px(17f), ctx.px(11f), ctx.px(17f), ctx.px(11f)); background = box(Pal.S2, 14f, ctx, Pal.LINE_HI); elevation = ctx.fdp(10f); maxWidth = root.width - ctx.dp(32) }
         val p = FrameLayout.LayoutParams(WRAP, WRAP, Gravity.BOTTOM or Gravity.CENTER_HORIZONTAL); p.bottomMargin = Host.dockTop() + ctx.dp(16)
         root.addView(t, p); cur = t; Motion.arrive(t)
-        val h = Runnable { root.removeView(t); if (cur === t) cur = null }
+        val h = Runnable { if (cur === t) cur = null; Motion.leave(t) { root.removeView(t) } }
         hide = h; t.postDelayed(h, 2200)
         // swipe it away: it follows your finger sideways and fades; past a third of its width (or a quick flick) it leaves, otherwise it settles back and its timer restarts
         var downX = 0f; var dx = 0f; val slop = android.view.ViewConfiguration.get(ctx).scaledTouchSlop; var vt: android.view.VelocityTracker? = null; var drag = false
@@ -215,8 +231,8 @@ object Pop {
             card.addView(row, lp(MATCH, WRAP))
         }
         dismiss = {
-            if (!closed) { closed = true; Back.remove(dismiss); onClose?.invoke()
-                root.removeView(catcher) }
+            if (!closed) { closed = true; Back.remove(dismiss); onClose?.invoke(); catcher.setOnClickListener(null)
+                Motion.leave(card) { root.removeView(catcher) } }
         }
         catcher.setOnClickListener { dismiss() }
         root.addView(catcher, FrameLayout.LayoutParams(MATCH, MATCH))
@@ -262,18 +278,19 @@ class Sheet(private val widthDp: Int = 420, private val bottom: Boolean = false)
         val w = if (bottom) Math.min(ctx.px(420f), Host.root.width - ctx.px(20f)) else Math.min(ctx.px(widthDp.toFloat()), Host.root.width - ctx.px(38f))
         layer.addView(scroller, FrameLayout.LayoutParams(w, WRAP, if (bottom) Gravity.BOTTOM or Gravity.CENTER_HORIZONTAL else Gravity.CENTER))
         pad(); Insets.listeners.add(insetsCb)
-        Host.root.addView(layer, FrameLayout.LayoutParams(MATCH, MATCH)); Motion.fadeIn(scrim); Motion.arrive(scroller)
+        Host.root.addView(layer, FrameLayout.LayoutParams(MATCH, MATCH)); Motion.fadeIn(scrim); Motion.arrive(scroller); Bars.push(Pal.SCRIM)
         Back.push(backCb); return this
     }
     fun close(after: (() -> Unit)? = null) {
         if (closing) return; closing = true; Back.remove(backCb); Insets.listeners.remove(insetsCb)
         (ctx.getSystemService(Context.INPUT_METHOD_SERVICE) as android.view.inputmethod.InputMethodManager).hideSoftInputFromWindow(layer.windowToken, 0)
-        Host.root.removeView(layer); onClose?.invoke(); after?.invoke()
+        layer.isClickable = false; scrim.setOnClickListener(null); Bars.pop(Pal.SCRIM); scrim.animate().alpha(0f).setDuration(Motion.CHANGE).start()
+        Motion.leave(scroller) { Host.root.removeView(layer) }; onClose?.invoke(); after?.invoke()
     }
 }
 
 // ------------------------------------------------------------------ a full page over the app (Settings, Preview): the chat's top bar shape (52 + status bar, a 1px line),
-// back on the left, the title where the model picker sits, one optional action on the right. It Arrives; leaving is instant.
+// back on the left, the title where the model picker sits, one optional action on the right. It Arrives, and Leaves a little quicker.
 class Page(title: String, private val scroll: Boolean = true) {
     private val ctx = Host.act
     private val layer = FrameLayout(ctx).apply { setBackgroundColor(Pal.BG); isClickable = true }
@@ -318,7 +335,7 @@ class Page(title: String, private val scroll: Boolean = true) {
     fun close(after: (() -> Unit)? = null) {
         if (closing) return; closing = true; Back.remove(backCb); Insets.listeners.remove(insetsCb)
         (ctx.getSystemService(Context.INPUT_METHOD_SERVICE) as android.view.inputmethod.InputMethodManager).hideSoftInputFromWindow(layer.windowToken, 0)
-        Host.root.removeView(layer); onClose?.invoke(); after?.invoke()
+        Motion.leave(layer) { Host.root.removeView(layer) }; onClose?.invoke(); after?.invoke()
     }
 }
 
