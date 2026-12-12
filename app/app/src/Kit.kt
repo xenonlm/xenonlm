@@ -156,6 +156,21 @@ object Toaster {
         root.addView(t, p); cur = t; Motion.arrive(t)
         val h = Runnable { root.removeView(t); if (cur === t) cur = null }
         hide = h; t.postDelayed(h, 2200)
+        // swipe it away: it follows your finger sideways and fades; past a third of its width (or a quick flick) it leaves, otherwise it settles back and its timer restarts
+        var downX = 0f; var dx = 0f; val slop = android.view.ViewConfiguration.get(ctx).scaledTouchSlop; var vt: android.view.VelocityTracker? = null; var drag = false
+        t.setOnTouchListener { v, e ->
+            when (e.actionMasked) {
+                android.view.MotionEvent.ACTION_DOWN -> { downX = e.rawX; dx = 0f; drag = false; v.removeCallbacks(h); v.animate().cancel(); vt?.recycle(); vt = android.view.VelocityTracker.obtain(); vt!!.addMovement(e); true }
+                android.view.MotionEvent.ACTION_MOVE -> { vt?.addMovement(e); dx = e.rawX - downX; if (Math.abs(dx) > slop) { drag = true; v.parent?.requestDisallowInterceptTouchEvent(true) }; if (drag) { v.translationX = dx; v.alpha = (1f - Math.abs(dx) / v.width).coerceIn(0.1f, 1f) }; true }
+                android.view.MotionEvent.ACTION_UP, android.view.MotionEvent.ACTION_CANCEL -> {
+                    vt?.computeCurrentVelocity(1000); val vx = vt?.xVelocity ?: 0f; vt?.recycle(); vt = null
+                    if (drag && (Math.abs(dx) > v.width / 3f || Math.abs(vx) > 1200f)) { val to = (if (dx != 0f && dx < 0 || vx < -1200f) -1 else 1) * (v.width + ctx.dp(40)).toFloat(); v.animate().translationX(to).alpha(0f).setDuration(Motion.CHANGE).setInterpolator(Motion.CURVE).withEndAction { root.removeView(v); if (cur === v) cur = null }.start() }
+                    else { v.animate().translationX(0f).alpha(1f).setDuration(Motion.CHANGE).setInterpolator(Motion.CURVE).start(); v.postDelayed(h, 1800) }
+                    true
+                }
+                else -> false
+            }
+        }
     }
 }
 

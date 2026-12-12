@@ -84,12 +84,13 @@ class MoreDots(ctx: Context) : View(ctx) {
 }
 
 class Sidebar(ctx: Context, private val act: SideActions) : LinearLayout(ctx) {
+    private companion object { const val LIMIT = 14 }
     private val list = ListView(ctx); private val adapter = Adapter(); val avatar = AvatarView(ctx); private val meName = text(ctx, "You", 15f, Pal.MUTED); val dot = View(ctx)
     private var rows: List<Any> = emptyList(); private var renaming: String? = null
-    private var search: EditText? = null; private var query = ""; private var inside: Set<String> = emptySet(); private var finding: Runnable? = null; private var stop: Runnable? = null
-    private class Header(val t: String); private class Skel; private class Empty(val t: String = "No chats yet.")
+    private var expanded = false; private var search: EditText? = null; private var query = ""; private var inside: Set<String> = emptySet(); private var finding: Runnable? = null; private var stop: Runnable? = null
+    private class Header(val t: String); private class Skel; private class Empty(val t: String = "No chats yet."); private class More(val open: Boolean, val extra: Int)
     init {
-        orientation = VERTICAL; background = object : android.graphics.drawable.Drawable() { private val p = Paint(); override fun draw(c: Canvas) { val b = bounds; p.color = Pal.RAISE; c.drawRect(b, p); p.color = Pal.LINE; c.drawRect((b.right - ctx.px(1f)).toFloat(), b.top.toFloat(), b.right.toFloat(), b.bottom.toFloat(), p) }; override fun setAlpha(a: Int) {}; override fun setColorFilter(f: android.graphics.ColorFilter?) {}; @Suppress("OVERRIDE_DEPRECATION") override fun getOpacity() = android.graphics.PixelFormat.TRANSLUCENT }; elevation = 0f
+        orientation = VERTICAL; background = object : android.graphics.drawable.Drawable() { private val p = Paint(); override fun draw(c: Canvas) { val b = bounds; p.color = Pal.BG; c.drawRect(b, p); p.color = Pal.LINE; c.drawRect((b.right - ctx.px(1f)).toFloat(), b.top.toFloat(), b.right.toFloat(), b.bottom.toFloat(), p) }; override fun setAlpha(a: Int) {}; override fun setColorFilter(f: android.graphics.ColorFilter?) {}; @Suppress("OVERRIDE_DEPRECATION") override fun getOpacity() = android.graphics.PixelFormat.TRANSLUCENT }; elevation = 0f
         // no wordmark up here: the list starts with a full-width "New chat" button (42 tall, 1px line, 10 corners), like the website
         val nc = LinearLayout(ctx).apply { orientation = HORIZONTAL; gravity = Gravity.CENTER_VERTICAL; setPadding(ctx.px(14f), 0, ctx.px(14f), 0); isClickable = true; isFocusable = true
             background = android.graphics.drawable.StateListDrawable().apply { setExitFadeDuration(Motion.CHANGE.toInt()); addState(intArrayOf(android.R.attr.state_pressed), box(Pal.S1, 10f, ctx, Pal.LINE)); addState(intArrayOf(), box(Pal.BG, 10f, ctx, Pal.LINE)) } }
@@ -114,7 +115,7 @@ class Sidebar(ctx: Context, private val act: SideActions) : LinearLayout(ctx) {
         me.addView(avatar, LayoutParams(ctx.px(32f), ctx.px(32f))); me.addView(meName.apply { maxLines = 1; ellipsize = TextUtils.TruncateAt.END }, LayoutParams(0, WRAP, 1f).apply { leftMargin = ctx.px(10f) })
         foot.addView(me, LayoutParams(0, WRAP, 1f))
         val g = FrameLayout(ctx); val gear = roundIcon(ctx, "gear", 40, 20, Pal.MUTED, Color.TRANSPARENT); gear.setOnClickListener { act.settings() }
-        g.addView(gear, FrameLayout.LayoutParams(ctx.px(40f), ctx.px(40f))); dot.background = box(Pal.TEXT, 999f, ctx, Pal.RAISE, 2f); dot.visibility = GONE; g.addView(dot, FrameLayout.LayoutParams(ctx.px(12f), ctx.px(12f), Gravity.TOP or Gravity.END).apply { topMargin = ctx.px(5f); rightMargin = ctx.px(5f) })
+        g.addView(gear, FrameLayout.LayoutParams(ctx.px(40f), ctx.px(40f))); dot.background = box(Pal.TEXT, 999f, ctx, Pal.BG, 2f); dot.visibility = GONE; g.addView(dot, FrameLayout.LayoutParams(ctx.px(12f), ctx.px(12f), Gravity.TOP or Gravity.END).apply { topMargin = ctx.px(5f); rightMargin = ctx.px(5f) })
         foot.addView(g, LayoutParams(ctx.px(40f), ctx.px(40f)).apply { leftMargin = ctx.px(4f) })
         addView(foot, lp(MATCH, WRAP))
     }
@@ -130,14 +131,15 @@ class Sidebar(ctx: Context, private val act: SideActions) : LinearLayout(ctx) {
         query = t.trim().lowercase(); finding?.let { removeCallbacks(it) }; stop?.run(); inside = emptySet(); render()
         if (query.length < 2) return
         val ids = App.chats.map { it.id }; val asked = query
-        finding = Runnable { stop = Bg.run({ Cache.mentions(ids, asked) }) { r -> if (asked == query) { inside = r.getOrDefault(emptySet()); render() } } }; postDelayed(finding, 250)
+        finding = Runnable { stop = Bg.run({ Cache.mentions(ids, asked) + (try { Api.searchChats(asked) } catch (_: Throwable) { emptySet() }) }) { r -> if (asked == query) { inside = r.getOrDefault(emptySet()); render() } } }; postDelayed(finding, 250)
     }
     fun render() {
         val out = ArrayList<Any>()
         val shown = if (query.isEmpty()) App.chats else App.chats.filter { it.title.lowercase().contains(query) || it.id in inside }
         if (App.chats.isEmpty()) { if (App.chatsLoaded) out.add(Empty()) else repeat(5) { out.add(Skel()) } }
         else if (shown.isEmpty()) out.add(Empty("No chats match"))
-        else { var last: String? = null; for (c in shown) { val g = Fmt.group(c.updatedAt); if (g != last) { out.add(Header(g)); last = g }; out.add(c) } }
+        else { var last: String? = null; val capped = query.isEmpty() && !expanded && shown.size > LIMIT; for (c in (if (capped) shown.take(LIMIT) else shown)) { val g = Fmt.group(c.updatedAt); if (g != last) { out.add(Header(g)); last = g }; out.add(c) }
+            if (query.isEmpty() && shown.size > LIMIT) out.add(More(expanded, shown.size - LIMIT)) }
         rows = out; adapter.notifyDataSetChanged()
     }
     private fun rowMenu(c: Chat, anchor: View) {
@@ -149,17 +151,27 @@ class Sidebar(ctx: Context, private val act: SideActions) : LinearLayout(ctx) {
         override fun getCount() = rows.size
         override fun getItem(i: Int) = rows[i]
         override fun getItemId(i: Int) = i.toLong()
-        override fun getViewTypeCount() = 4
-        override fun getItemViewType(i: Int) = when (rows[i]) { is Header -> 0; is Chat -> 1; is Skel -> 2; else -> 3 }
+        override fun getViewTypeCount() = 5
+        override fun getItemViewType(i: Int) = when (rows[i]) { is Header -> 0; is Chat -> 1; is Skel -> 2; is More -> 4; else -> 3 }
         override fun isEnabled(i: Int) = false
         override fun getView(i: Int, cv: View?, parent: ViewGroup): View {
             val ctx = parent.context; val r = rows[i]
             return when (r) {
                 is Header -> (cv as? CssText ?: text(ctx, "", 12f, Pal.TEXT, weight = 700, ls = 0.6f).apply { setPadding(ctx.px(14f), ctx.px(20f), ctx.px(10f), ctx.px(6f)) }).also { it.text = r.t.uppercase() }      // brighter than the rows, in capitals, with room above: a clear break between days
                 is Skel -> (cv ?: skel(ctx))
+                is More -> moreRow(ctx, r)
                 is Empty -> (cv as? CssText ?: text(ctx, "", 14f, Pal.FAINT).apply { setPadding(ctx.px(12f), ctx.px(18f), ctx.px(12f), ctx.px(18f)) }).also { it.text = r.t }
                 else -> chatRow(ctx, r as Chat)
             }
+        }
+        /** the end of the list: older chats wait behind a ">" button; open, the same button reads "<" and folds them away again */
+        private fun moreRow(ctx: Context, m: More): View {
+            val row = LinearLayout(ctx).apply { orientation = HORIZONTAL; gravity = Gravity.CENTER_VERTICAL; setPadding(ctx.px(14f), ctx.px(11f), ctx.px(14f), ctx.px(11f)); isClickable = true; pressFx() }
+            row.addView(text(ctx, if (m.open) "Show fewer" else "Older chats · ${m.extra}", 14f, Pal.MUTED), LayoutParams(0, WRAP, 1f))
+            row.addView(Ico(ctx, "chev-right", 18, 1.8f, Pal.MUTED).apply { rotation = if (m.open) 180f else 0f }, LayoutParams(ctx.px(18f), ctx.px(18f)))
+            row.contentDescription = if (m.open) "Show fewer chats" else "Show older chats"
+            row.setOnClickListener { expanded = !expanded; render() }
+            return row
         }
         /** a placeholder row while the list loads: it Waits (pulses), no shimmer */
         private fun skel(ctx: Context): View = object : View(ctx) {

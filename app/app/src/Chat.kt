@@ -128,6 +128,7 @@ class MainView(private val ctx: Context, private val pf: Platform) : Shell(ctx),
         val cp = Cache.profile(); if (cp != null) { App.name = cp.first; App.avatarPath = cp.second; paintProfile() }
         Cache.chats()?.let { App.chats = ArrayList(it); App.chatsLoaded = true }
         sidebar.render(); renderModels(); fetchModels(); fetchWebAvail(); Ctx.load(); Feedback.flush()
+        Schedule.onDue = { fireDue() }; postDelayed(object : Runnable { override fun run() { fireDue(); postDelayed(this, 20000) } }, 5000)
         val idle = System.currentTimeMillis() - Prefs.long("active") > 10 * 60 * 1000; val spot = Prefs.str("spotChat")
         if (!idle && spot != null && App.chats.any { it.id == spot }) openChat(spot) else newChat()
         App.touch(); loadProfile(); loadChats { ok -> netBanner(if (ok) null else offlineMsg()); if (ok && App.chatId != null && App.chats.none { it.id == App.chatId }) newChat() }
@@ -158,7 +159,7 @@ class MainView(private val ctx: Context, private val pf: Platform) : Shell(ctx),
     fun refreshAll() {
         loadChats { ok -> if (ok && App.chatId != null && !App.busy && !App.generating) syncMessages(App.chatId!!, null, hadCache = true) { ok2 -> netBanner(if (ok2) null else offlineMsg()) } else netBanner(if (ok) null else offlineMsg()) }
     }
-    fun onResume() { if (System.currentTimeMillis() - lastSync > 20000 && Session.signedIn) refreshAll(); backFromAway() }
+    fun onResume() { if (System.currentTimeMillis() - lastSync > 20000 && Session.signedIn) refreshAll(); backFromAway(); fireDue() }
     fun onPause() { talk?.close(); hush(); Prefs.set("spotChat", App.chatId); App.touch() }
     private fun backFromAway() {
         val idle = System.currentTimeMillis() - Prefs.long("active") > 10 * 60 * 1000
@@ -231,9 +232,34 @@ class MainView(private val ctx: Context, private val pf: Platform) : Shell(ctx),
     private fun plusMenu() {
         val items = ArrayList<MenuItem>()
         if (App.editing == null) items.add(MenuItem("Upload a file", "file") { chooseFile() })
+        if (App.editing == null) items.add(MenuItem("Send later", "clock") { scheduleFlow() })
+        if (Schedule.all().isNotEmpty()) items.add(MenuItem("Scheduled · ${Schedule.all().size}", "calendar") { Dialogs.scheduled { } })
         if (App.webAvail) items.add(MenuItem("Web search", "globe", kind = "switch", on = App.webOn(), closeOnTap = false) { sw -> Prefs.set("web", sw?.on == true) })
         if (items.isNotEmpty()) { composer.plusOpen(true); Pop.show(composer.plus, items, above = true, minDp = 250, onClose = { composer.plusOpen(false) }) }
     }
+    // ---- scheduled messages: written now, sent at the chosen time in this chat
+    private fun scheduleFlow() {
+        val text = composer.text().trim(); if (text.isEmpty()) return Toaster.show("Type your message first")
+        if (App.file != null) return Toaster.show("Files can't be scheduled")
+        Dialogs.schedule(text) { at ->
+            if (!Schedule.add(ctx, App.chatId, text, at)) return@schedule Toaster.show("You can keep 20 scheduled messages")
+            composer.setText(""); Cache.saveDraft(App.chatId, ""); syncSend(); hideKeyboard()
+            Toaster.show("Scheduled for " + Schedule.label(at) + if (Notifier.canPost(ctx)) "" else ". Turn on notifications to be reminded if the app is closed")
+        }
+    }
+    private var firing = false
+    /** sends the oldest due message, but only at a quiet moment (not while he is writing, you are editing, recording or in Live talk); your own draft is put back afterwards */
+    private fun fireDue() {
+        if (firing || !App.chatsLoaded || !Session.signedIn) return
+        val due = Schedule.nextDue(System.currentTimeMillis()) ?: return
+        if (talk != null || App.busy || App.generating || App.editing != null || composer.recording) return
+        firing = true; Schedule.remove(ctx, due.n); Notifier.clearDue(ctx)
+        val go = { val keep = composer.text(); composer.setText(due.text); langOk = due.text; send(); composer.setText(keep); firing = false; fireDue() }
+        val want = due.chat
+        if (want != null && App.chats.any { it.id == want }) { if (App.chatId != want) { openChat(want); waitLoaded(0, go) } else go() }
+        else { if (App.chatId != null || App.messages.isNotEmpty()) newChat(); go() }              // the chat was deleted, or it was a new chat that never got saved
+    }
+    private fun waitLoaded(n: Int, go: () -> Unit) { if (App.messages.none { it.role == "skel" } || n > 25) go() else postDelayed({ waitLoaded(n + 1, go) }, 150) }
     private var genSpace: String? = null
     private var modelList: JSONArray = JSONArray().put(jsonOf("id" to "xenon-nano", "name" to "Xenon-Nano"))
     private fun currentModel(): JSONObject {
@@ -406,7 +432,7 @@ class MainView(private val ctx: Context, private val pf: Platform) : Shell(ctx),
     }
     /** prep runs on a background thread and returns the chat id; if it fails, the caller undoes the send */
     private fun stream(regen: Boolean, prep: (() -> String)?, onPrepFail: (Throwable) -> Unit) {
-        val m = Msg(null, "assistant", ""); App.messages.add(m); adapter.enterMsgs.add(m); Live.clear(); Live.msg = m; Live.t0 = 0
+        val m = Msg(null, "assistant", ""); App.messages.add(m); adapter.enterMsgs.add(m); Live.clear(); Live.msg = m; Live.t0 = 0; Live.thought = 0
         Live.onRetry = { dropFailed(); regenerate0() }
         setGenerating(true); refreshList(); list.toBottom()
         Tr.prepare(App.messages.filter { it !== m }) {
@@ -424,7 +450,7 @@ class MainView(private val ctx: Context, private val pf: Platform) : Shell(ctx),
     private fun onEvent(r: Run, cid: String, ev: JSONObject) {
         val m = r.m
         when (ev.optString("t")) {
-            "delta" -> { if (Live.t0 == 0L) Live.t0 = System.currentTimeMillis(); m.content += ev.optString("v"); scheduleRender(); if (talkPart != null) talkDelta(m.content) }
+            "delta" -> { val now = System.currentTimeMillis(); if (Live.t0 == 0L) Live.t0 = now; m.content += ev.optString("v"); if (Live.thought == 0L && m.content.contains("</think>")) Live.thought = now; scheduleRender(); if (talkPart != null) talkDelta(m.content) }
             "status" -> { val v = ev.optString("v"); if (v.isNotEmpty()) Live.status = v else { m.content = ""; Live.status = null }; scheduleRender() }
             "done" -> {
                 r.finished = true; ev.optJSONObject("search")?.let { m.search = it }
@@ -440,7 +466,7 @@ class MainView(private val ctx: Context, private val pf: Platform) : Shell(ctx),
     private fun scheduleRender() { if (renderPending) return; renderPending = true; Choreographer.getInstance().postFrameCallback { renderPending = false; val m = Live.msg; val row = liveRow(); if (m != null && row != null) row.bind(m, true) else if (m != null) adapter.notifyDataSetChanged() } }
     private fun finish(r: Run, cid: String) {
         r.finished = true; val m = r.m
-        val sp = Md.split(m.content, false); if (sp.think.isNotEmpty() && Live.t0 > 0) m.thinkSecs = (System.currentTimeMillis() - Live.t0) / 1000.0
+        val sp = Md.split(m.content, false); if (sp.think.isNotEmpty() && Live.t0 > 0) m.thinkSecs = ((if (Live.thought > 0) Live.thought else System.currentTimeMillis()) - Live.t0) / 1000.0         // from the first word of the thought to the end of the thought (not the whole reply)
         Live.clear(); App.busy = false; setGenerating(false); refreshList()
         m.tl?.let { tl -> if (sp.answer.isEmpty()) m.tl = null else Tr.fromEnglish(sp.answer, tl) { t -> if (t != null) m.shown = t else m.tl = null; refreshList() } }
         App.chat(cid)?.let { c -> c.updatedAt = java.text.SimpleDateFormat("yyyy-MM-dd'T'HH:mm:ss", java.util.Locale.US).also { it.timeZone = java.util.TimeZone.getTimeZone("UTC") }.format(java.util.Date()) + "Z"; App.chats.remove(c); App.chats.add(0, c); sidebar.render(); Cache.saveChats(App.chats) }

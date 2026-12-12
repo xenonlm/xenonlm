@@ -424,14 +424,19 @@ def _gen_x3(X3, uid, chat_id, msgs, web_on, thinking, now, tz, place, max_reply,
         res, err = websearch.web_search(uid, q) if web_on else ([], "search unavailable")
         found["results"] = res; found["query"] = q
         return [{"title": r["title"], "url": r["url"], "content": r["snippet"], "published": None} for r in res], err
-    text = ""; info = {}; t0 = time.perf_counter()
+    text = ""; info = {}; t0 = time.perf_counter(); first_at = None; last_at = None; active = 0.0; first_n = 0
     with eng.lock:
         for kind, val in eng.respond(hist, ctx, web_on, level, search_fn, stop_ev, max_reply=max(16, min(int(max_reply), MAX_REPLY if eng is ENGINE else SECOND_MAX_REPLY)), temperature=0.3):
-            if kind == "delta": text += val; yield json.dumps({"t": "delta", "v": val})
+            if kind == "delta":
+                nowp = time.perf_counter()
+                if first_at is None: first_at = nowp
+                elif nowp - last_at < 2.0: active += nowp - last_at           # a gap over 2 s is a wait (a web search), not the model writing
+                last_at = nowp; text += val; yield json.dumps({"t": "delta", "v": val})
             elif kind == "status": yield json.dumps({"t": "status", "v": val})
             elif kind == "end": info = val
-    n = len(eng.tok(text, add_special_tokens=False)["input_ids"]); dt = max(0.01, time.perf_counter() - t0)
-    X3["text"] = text; X3["stop_ev"] = stop_ev; X3["shown"] = text; X3["stats"] = {"tokens": n, "tps": round(n / dt, 1), "ids": range(n)}
+    n = len(eng.tok(text, add_special_tokens=False)["input_ids"])
+    tps = round((n - 1) / active, 1) if active > 0.3 and n > 2 else 0.0            # tokens written after the first, over the time text was flowing
+    X3["text"] = text; X3["stop_ev"] = stop_ev; X3["shown"] = text; X3["stats"] = {"tokens": n, "tps": tps, "ids": range(n)}
     X3["search_info"] = {"query": found.get("query") or "", "results": found.get("results") or []} if info.get("searched") else None
 
 UUID_RE = re.compile(r"[0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{12}")
@@ -754,6 +759,8 @@ def _tts_load():
     except Exception as e:
         TTS["err"] = repr(e)[:200]; print("text-to-speech unavailable:", TTS["err"], flush=True)
 threading.Thread(target=_tts_load, daemon=True).start()
+# "sentient" came out as "sentchent": the voice slides a "t" into n+sh. A tiny word break between them removes it (only inside the sen- family, so other words are untouched).
+_PH_FIX = re.compile(r"(sˈɛ)n(ʃ)")
 TTS_CACHE = collections.OrderedDict(); TTS_CACHE_BYTES = [0]; TTS_CACHE_MAX = 20_000_000; TTS_CACHE_LOCK = threading.Lock()     # the most recent ~20 MB of spoken sentences
 _SPEAK_DROP = re.compile(r"```[\s\S]*?(```|$)|<think>[\s\S]*?(</think>|$)|https?://\S+|[*_#>`~|\[\]]|[\U0001F000-\U0001FAFF☀-➿]")
 def _speakable(t: str) -> str:
@@ -800,7 +807,9 @@ def speak(access_token: str, text: str) -> str:
     try:
         import soundfile as sf
         with TTS_LOCK:
-            t0 = time.perf_counter(); samples, sr = TTS["model"].create(t, voice=TTS_VOICE, speed=1.0, lang="en-us")
+            t0 = time.perf_counter()
+            try: samples, sr = TTS["model"].create(_PH_FIX.sub(r"\1n \2", TTS["model"].tokenizer.phonemize(t, "en-us")), voice=TTS_VOICE, speed=1.0, lang="en-us", is_phonemes=True)
+            except Exception: samples, sr = TTS["model"].create(t, voice=TTS_VOICE, speed=1.0, lang="en-us")        # the plain text path, if anything about the phonemes fails
         out = io.BytesIO(); sf.write(out, samples, sr, format="OGG", subtype="OPUS")
         print(f"tts: {len(samples) / sr:.1f}s of speech in {time.perf_counter() - t0:.1f}s", flush=True)
         res = json.dumps({"audio": base64.b64encode(out.getvalue()).decode()})

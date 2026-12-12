@@ -44,7 +44,7 @@ interface RowActions {
 /** the reply that is being written right now (the row shows it live, even if it is scrolled away and comes back) */
 object Live {
     var msg: Msg? = null; var status: String? = null; var error: String? = null; var onRetry: (() -> Unit)? = null
-    var t0 = 0L; var secs = 0.0
+    var t0 = 0L; var thought = 0L; var secs = 0.0
     fun clear() { msg = null; status = null; error = null; onRetry = null }
 }
 

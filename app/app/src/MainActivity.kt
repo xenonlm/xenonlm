@@ -79,7 +79,7 @@ class MainActivity : Activity(), Platform {
     // ------------------------------------------------------------------ the app
     private fun setup() {
         edgeToEdgeWindow(); Notifier.ensureChannels(this)
-        Prefs.init(this); Cache.init(this); Feedback.init(this); Session.init(this)
+        Prefs.init(this); Cache.init(this); Feedback.init(this); Schedule.init(); Schedule.arm(this); Session.init(this)
         Back.clear(); Insets.listeners.clear(); Settings.listener = null           // a rebuilt activity starts clean
         root = FrameLayout(this); root.setBackgroundColor(Pal.BG)
         holder = FrameLayout(this); root.addView(holder, FrameLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.MATCH_PARENT))

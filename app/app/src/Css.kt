@@ -67,7 +67,12 @@ class CssEdit(ctx: Context) : EditText(ctx) {
     fun placeholder(t: CharSequence?, color: Int = Pal.FAINT) { hintText = t; hintColor = color; hintLayout = null; invalidate() }
     private fun fix() { val e = text ?: return; if (lhPx <= 0f) return; for (o in e.getSpans(0, e.length, CssLH::class.java)) e.removeSpan(o); e.setSpan(CssLH(lhPx), 0, e.length, Spannable.SPAN_INCLUSIVE_INCLUSIVE) }
     override fun onTextChanged(text: CharSequence?, start: Int, lengthBefore: Int, lengthAfter: Int) { super.onTextChanged(text, start, lengthBefore, lengthAfter); if (lhPx > 0f && text is Spannable && text.getSpans(0, text.length, CssLH::class.java).isEmpty()) text.setSpan(CssLH(lhPx), 0, text.length, Spannable.SPAN_INCLUSIVE_INCLUSIVE) }
-    override fun setText(text: CharSequence?, type: BufferType?) { super.setText(text, type); fix() }
+    /** the line height goes on together with the text, so the first layout already has it (adding it afterwards re-lays the text out and the letters jump) */
+    override fun setText(text: CharSequence?, type: BufferType?) {
+        if (lhPx <= 0f) return super.setText(text, type)
+        val sp = android.text.SpannableStringBuilder(text ?: ""); for (o in sp.getSpans(0, sp.length, CssLH::class.java)) sp.removeSpan(o)
+        sp.setSpan(CssLH(lhPx), 0, sp.length, Spannable.SPAN_INCLUSIVE_INCLUSIVE); super.setText(sp, BufferType.EDITABLE)
+    }
     fun linePx() = Math.round(lhPx)
     /** a single-line input is always padding + one CSS line tall, empty or not, so the first letter never makes the box grow */
     override fun onMeasure(w: Int, h: Int) {

@@ -91,6 +91,69 @@ object Dialogs {
         save.setOnClickListener { note = et.text.toString(); ok = true; s.close() }
         s.onClose = { if (ok) done(note) }; s.show(); et.post { et.requestFocus(); (ctx.getSystemService(Context.INPUT_METHOD_SERVICE) as android.view.inputmethod.InputMethodManager).showSoftInput(et, 0) }
     }
+    // ---------------------------------------------------------------- send later: our own day and time picker (day chips, hour / minute steppers, AM / PM), not the system one
+    private fun pill(ctx: Context, label: String, on: Boolean, tap: () -> Unit): CssText {
+        val t = text(ctx, label, 14f, if (on) Pal.INK else Pal.MUTED, weight = 550); t.gravity = Gravity.CENTER; t.setPadding(ctx.px(14f), ctx.px(8f), ctx.px(14f), ctx.px(8f)); t.isClickable = true; t.maxLines = 1
+        t.background = if (on) box(Pal.TEXT, 12f, ctx, Color.TRANSPARENT) else box(Pal.S1, 12f, ctx, Pal.LINE); t.setOnClickListener { tap() }; return t
+    }
+    fun schedule(preview: String, done: (Long) -> Unit) {
+        val ctx = Host.act; val s = Sheet(380, bottom = true)
+        s.title("Send later")
+        s.add(text(ctx, preview.replace(Regex("\\s+"), " ").take(120), 14f, Pal.MUTED, lh = 1.45f).apply { maxLines = 2; ellipsize = android.text.TextUtils.TruncateAt.END })
+        val start = java.util.Calendar.getInstance().apply { add(java.util.Calendar.MINUTE, 60); set(java.util.Calendar.MINUTE, (get(java.util.Calendar.MINUTE) + 4) / 5 * 5); set(java.util.Calendar.SECOND, 0); set(java.util.Calendar.MILLISECOND, 0) }
+        var day = 0; var h12 = (start.get(java.util.Calendar.HOUR) .let { if (it == 0) 12 else it }); var min = start.get(java.util.Calendar.MINUTE) % 60; var pm = start.get(java.util.Calendar.AM_PM) == java.util.Calendar.PM
+        val today = java.util.Calendar.getInstance(); val startDay = start.get(java.util.Calendar.DAY_OF_YEAR) - today.get(java.util.Calendar.DAY_OF_YEAR) + (start.get(java.util.Calendar.YEAR) - today.get(java.util.Calendar.YEAR)) * 365; day = Math.max(0, startDay)
+        val dayRow = LinearLayout(ctx).apply { orientation = LinearLayout.HORIZONTAL }; val dayScroll = android.widget.HorizontalScrollView(ctx).apply { isHorizontalScrollBarEnabled = false; overScrollMode = View.OVER_SCROLL_NEVER; addView(dayRow) }
+        val hourT = text(ctx, "", 34f, Pal.TEXT, weight = 600).apply { gravity = Gravity.CENTER }; val minT = text(ctx, "", 34f, Pal.TEXT, weight = 600).apply { gravity = Gravity.CENTER }
+        val ampm = text(ctx, "", 20f, Pal.TEXT, weight = 600).apply { gravity = Gravity.CENTER }
+        val summary = text(ctx, "", 15f, Pal.TEXT, weight = 600); val go = button(ctx, "Schedule", "primary").apply { setPadding(ctx.px(21f), ctx.px(15f), ctx.px(21f), ctx.px(15f)) }
+        fun at(): Long { val c = java.util.Calendar.getInstance(); c.add(java.util.Calendar.DAY_OF_YEAR, day); c.set(java.util.Calendar.HOUR, h12 % 12); c.set(java.util.Calendar.AM_PM, if (pm) java.util.Calendar.PM else java.util.Calendar.AM); c.set(java.util.Calendar.MINUTE, min); c.set(java.util.Calendar.SECOND, 0); c.set(java.util.Calendar.MILLISECOND, 0); return c.timeInMillis }
+        lateinit var refresh: () -> Unit
+        fun buildDays() {
+            dayRow.removeAllViews(); val c = java.util.Calendar.getInstance(); val f = java.text.SimpleDateFormat("EEE d", java.util.Locale.US)
+            for (i in 0..13) { val label = if (i == 0) "Today" else if (i == 1) "Tomorrow" else f.format(c.time.let { val x = java.util.Calendar.getInstance(); x.add(java.util.Calendar.DAY_OF_YEAR, i); x.time })
+                dayRow.addView(pill(ctx, label, i == day) { day = i; refresh() }, lp(WRAP, WRAP).apply { rightMargin = ctx.px(8f) }) }
+        }
+        fun stepper(big: CssText, up: () -> Unit, down: () -> Unit): LinearLayout {
+            val col = LinearLayout(ctx).apply { orientation = LinearLayout.VERTICAL; gravity = Gravity.CENTER_HORIZONTAL }
+            val u = roundIcon(ctx, "chev", 44, 20, Pal.MUTED, Color.TRANSPARENT).apply { rotation = 180f; setOnClickListener { up() } }; val d = roundIcon(ctx, "chev", 44, 20, Pal.MUTED, Color.TRANSPARENT).apply { setOnClickListener { down() } }
+            col.addView(u, lp(ctx.px(44f), ctx.px(44f))); col.addView(big, lp(ctx.px(72f), WRAP)); col.addView(d, lp(ctx.px(44f), ctx.px(44f))); return col
+        }
+        val time = LinearLayout(ctx).apply { orientation = LinearLayout.HORIZONTAL; gravity = Gravity.CENTER }
+        time.addView(stepper(hourT, { h12 = h12 % 12 + 1; refresh() }, { h12 = if (h12 == 1) 12 else h12 - 1; refresh() }))
+        time.addView(text(ctx, ":", 34f, Pal.FAINT, weight = 600), lp(WRAP, WRAP).apply { bottomMargin = ctx.px(2f) })
+        time.addView(stepper(minT, { min = (min + 5) % 60; refresh() }, { min = (min + 55) % 60; refresh() }))
+        time.addView(stepper(ampm, { pm = !pm; refresh() }, { pm = !pm; refresh() }), lp(WRAP, WRAP).apply { leftMargin = ctx.px(10f) })
+        fun preset(label: String, d: Int, h: Int, m: Int) = pill(ctx, label, false) { day = d; pm = h >= 12; h12 = if (h % 12 == 0) 12 else h % 12; min = m; refresh() }
+        val presets = LinearLayout(ctx).apply { orientation = LinearLayout.HORIZONTAL }; val ps = android.widget.HorizontalScrollView(ctx).apply { isHorizontalScrollBarEnabled = false; overScrollMode = View.OVER_SCROLL_NEVER; addView(presets) }
+        val now = java.util.Calendar.getInstance(); val inHour = java.util.Calendar.getInstance().apply { add(java.util.Calendar.HOUR_OF_DAY, 1); set(java.util.Calendar.MINUTE, (get(java.util.Calendar.MINUTE) + 4) / 5 * 5 % 60) }
+        presets.addView(pill(ctx, "In 1 hour", false) { val c = java.util.Calendar.getInstance().apply { add(java.util.Calendar.MINUTE, 60); set(java.util.Calendar.MINUTE, (get(java.util.Calendar.MINUTE) + 4) / 5 * 5) }; val d0 = c.get(java.util.Calendar.DAY_OF_YEAR) - now.get(java.util.Calendar.DAY_OF_YEAR) + (c.get(java.util.Calendar.YEAR) - now.get(java.util.Calendar.YEAR)) * 365; day = Math.max(0, d0); pm = c.get(java.util.Calendar.AM_PM) == java.util.Calendar.PM; h12 = c.get(java.util.Calendar.HOUR).let { if (it == 0) 12 else it }; min = c.get(java.util.Calendar.MINUTE) % 60; refresh() }, lp(WRAP, WRAP).apply { rightMargin = ctx.px(8f) })
+        presets.addView(preset("Tonight 8 PM", 0, 20, 0), lp(WRAP, WRAP).apply { rightMargin = ctx.px(8f) }); presets.addView(preset("Tomorrow 9 AM", 1, 9, 0), lp(WRAP, WRAP))
+        refresh = {
+            buildDays(); hourT.text = h12.toString(); minT.text = min.toString().padStart(2, '0'); ampm.text = if (pm) "PM" else "AM"
+            val t = at(); val ok = t > System.currentTimeMillis() + 30_000
+            summary.text = if (ok) "Sends " + Schedule.label(t) else "Pick a time in the future"; summary.setTextColor(if (ok) Pal.TEXT else Pal.DANGER); go.isEnabled = ok; go.alpha = if (ok) 1f else 0.4f
+        }
+        s.add(sectionHead(ctx, "Day"), 4f); s.add(dayScroll, -10f); s.add(sectionHead(ctx, "Time"), 4f); s.add(time, -6f, -6f); s.add(ps); s.add(summary); s.add(go)
+        go.setOnClickListener { val t = at(); if (t > System.currentTimeMillis() + 30_000) { s.close(); done(t) } }
+        refresh(); s.show()
+    }
+    /** what is waiting to be sent; each one can be cancelled */
+    fun scheduled(changed: () -> Unit) {
+        val ctx = Host.act; val s = Sheet(380, bottom = true); s.title("Scheduled"); val holder = LinearLayout(ctx).apply { orientation = LinearLayout.VERTICAL }; s.add(holder)
+        fun fill() {
+            holder.removeAllViews(); val l = Schedule.all(); if (l.isEmpty()) { s.close(); return }
+            for (item in l) {
+                val row = LinearLayout(ctx).apply { orientation = LinearLayout.HORIZONTAL; gravity = Gravity.CENTER_VERTICAL; setPadding(ctx.px(14f), ctx.px(10f), ctx.px(6f), ctx.px(10f)); background = box(Pal.S1, 14f, ctx, Pal.LINE) }
+                val col = LinearLayout(ctx).apply { orientation = LinearLayout.VERTICAL }
+                col.addView(text(ctx, Schedule.label(item.at), 14.5f, Pal.TEXT, weight = 600)); col.addView(text(ctx, item.text.replace(Regex("\\s+"), " ").take(100), 14f, Pal.MUTED, lh = 1.4f).apply { maxLines = 2; ellipsize = android.text.TextUtils.TruncateAt.END })
+                row.addView(col, lp(0, WRAP, 1f)); val x = roundIcon(ctx, "x", 40, 18, Pal.MUTED, Color.TRANSPARENT).apply { contentDescription = "Cancel this message"; setOnClickListener { Schedule.remove(ctx, item.n); changed(); fill() } }
+                row.addView(x, lp(ctx.px(40f), ctx.px(40f)).apply { leftMargin = ctx.px(6f) }); holder.addView(row, lp(MATCH, WRAP).apply { topMargin = if (holder.childCount == 0) 0 else ctx.px(8f) })
+            }
+        }
+        fill(); s.show()
+    }
+
     // ---------------------------------------------------------------- settings: Notifications and App, added to the Settings page under the profile
     fun settings(s: Page, version: String, state: () -> JSONObject?, check: () -> Unit, install: () -> Unit, notifOn: Boolean, setNotif: (Boolean) -> Unit): (JSONObject) -> Unit {
         val ctx = Host.act

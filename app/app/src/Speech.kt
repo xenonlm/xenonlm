@@ -47,7 +47,7 @@ class Speaker(private val ctx: Context) {
         if (stopped || last) return
         val t = speakable(full)
         while (taken < t.length) {
-            val rest = t.substring(taken); val cut = cutAt(rest, parts.isEmpty(), done); if (cut <= 0) break
+            val rest = t.substring(taken); val cut = cutAt(rest, parts.size, done); if (cut <= 0) break
             val piece = rest.substring(0, cut).trim(); taken += cut
             if (piece.any { it.isLetterOrDigit() }) { parts.add(piece); todo.offer(piece) }
         }
@@ -101,17 +101,19 @@ class Speaker(private val ctx: Context) {
         private val CODE = Regex("```[\\s\\S]*?(```|$)")
         /** code blocks drop out (an unfinished one hides everything after it until it closes, so what was already cut never shifts) */
         fun speakable(t: String) = CODE.replace(t, " ")
-        /** where the next piece ends, or 0 to wait for more: the first piece at a clause (30+ chars, then , ; :) or a sentence end; later ones gather sentences up to ~240 chars */
-        private fun cutAt(s: String, first: Boolean, done: Boolean): Int {
+        /** where the next piece ends, or 0 to wait for more. Pieces grow as the reply goes on (a clause, then ~100, ~170, ~240 characters): each one takes a moment to be voiced
+         *  while the one before it plays, so small ones first keep the voice from stopping between sentences. */
+        private fun cutAt(s: String, n: Int, done: Boolean): Int {
             val ends = Regex("[.!?…]+[\"')\\]]*(\\s|$)|\\n\\s*\\n").findAll(s).map { it.range.last + 1 }.filter { it < s.length || done }.toList()
-            if (first) {
-                val clause = Regex("[,;:](\\s)").findAll(s).map { it.range.last + 1 }.firstOrNull { it >= 30 }
-                val sent = ends.firstOrNull()
-                val c = listOfNotNull(clause, sent).minOrNull()
+            if (n == 0) {
+                val clause = Regex("[,;:](\\s)").findAll(s).map { it.range.last + 1 }.firstOrNull { it >= 18 }
+                val c = listOfNotNull(clause, ends.firstOrNull()).minOrNull()
                 if (c != null) return c
+                if (s.length >= 56) { val sp = s.lastIndexOf(' ', 48); if (sp > 24) return sp + 1 }        // no punctuation yet: start at a word break rather than wait
             } else if (ends.isNotEmpty()) {
-                var best = ends[0]; for (e in ends) { if (e <= 240) best = e else break }
-                return if (!done && best < 40 && s.length <= 240) 0 else best                     // a very short sentence waits to travel with the next one
+                val cap = when (n) { 1 -> 110; 2 -> 170; else -> 240 }
+                var best = ends[0]; for (e in ends) { if (e <= cap) best = e else break }
+                return if (!done && best < 24 && s.length <= cap) 0 else best                              // a very short sentence waits to travel with the next one
             }
             if (s.length > 280) { val sp = s.lastIndexOf(' ', 240); return if (sp > 60) sp + 1 else 240 }      // a very long run-on: cut at a space
             return if (done) s.length else 0

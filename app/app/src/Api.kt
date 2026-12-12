@@ -72,6 +72,12 @@ object Api {
     fun transcribe(b64: String, mode: String): String = space("transcribe", Session.token(), b64, mode, timeoutMs = 180000).getString(0)
     /** one rating to the private feedback store (the server rebuilds and size-checks it); throws unless it was saved */
     fun feedback(payload: String) { val r = space("feedback", Session.token(), payload, timeoutMs = 30000).getString(0); if (r != "OK") throw Exception(r) }
+    /** ids of the chats with a message that contains the text (the database does the matching, only on your own rows: row-level security). Wildcard characters in what you typed are removed. */
+    fun searchChats(q: String): Set<String> {
+        val s = q.replace(Regex("[*%_\\\\,()\"]"), " ").trim().take(60); if (s.length < 2) return emptySet()
+        val a = JSONArray(rest("GET", "messages?select=chat_id&content=ilike.*${enc(s)}*&order=id.desc&limit=300").body); val out = HashSet<String>()
+        for (i in 0 until a.length()) out.add(a.getJSONObject(i).getString("chat_id")); return out
+    }
     fun warm() { space("warm", Session.token(), timeoutMs = 20000) }
     fun speak(text: String): String = space("speak", Session.token(), text, timeoutMs = 60000).getString(0)
     fun deleteAccount(password: String): String = space("delete_account", Session.token(), password, timeoutMs = 60000).getString(0)
