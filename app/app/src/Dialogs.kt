@@ -78,11 +78,11 @@ object Dialogs {
         s.onClose = { done(ok) }; s.show(); pw.post { pw.requestFocus(); (ctx.getSystemService(Context.INPUT_METHOD_SERVICE) as android.view.inputmethod.InputMethodManager).showSoftInput(pw, 0) }
     }
 
-    // ---------------------------------------------------------------- feedback: what went wrong with a reply (kept on this phone only)
+    // ---------------------------------------------------------------- feedback: what went wrong with a reply (sent privately to the developer)
     fun dislike(done: (String) -> Unit) {
         val ctx = Host.act; val s = Sheet(360, bottom = true); var ok = false; var note = ""
         s.title("What went wrong?")
-        s.add(text(ctx, "Saved on this phone only, with this whole chat. Nothing is sent.", 14f, Pal.MUTED, lh = 1.45f))
+        s.add(text(ctx, "Sent privately to the developer with this whole chat, so the problem can be fixed. Nobody else can see it.", 14f, Pal.MUTED, lh = 1.45f))
         val et = field(ctx, "Wrong answer, off topic, too long…", multiline = true); et.filters = arrayOf(android.text.InputFilter.LengthFilter(1000)); et.minHeight = ctx.px(104f); et.gravity = Gravity.TOP; s.add(et)
         val save = button(ctx, "Save", "primary"); val no = button(ctx, "Cancel", "ghost")
         for (b in listOf(save, no)) b.setPadding(ctx.px(21f), ctx.px(15f), ctx.px(21f), ctx.px(15f))
@@ -91,12 +91,6 @@ object Dialogs {
         save.setOnClickListener { note = et.text.toString(); ok = true; s.close() }
         s.onClose = { if (ok) done(note) }; s.show(); et.post { et.requestFocus(); (ctx.getSystemService(Context.INPUT_METHOD_SERVICE) as android.view.inputmethod.InputMethodManager).showSoftInput(et, 0) }
     }
-    /** hands the saved ratings to the share sheet as plain text, so you choose where they go */
-    fun shareFeedback() {
-        val ctx = Host.act; val t = Feedback.export(); if (t.isEmpty()) return Toaster.show("No feedback saved yet")
-        try { ctx.startActivity(android.content.Intent.createChooser(android.content.Intent(android.content.Intent.ACTION_SEND).setType("text/plain").putExtra(android.content.Intent.EXTRA_SUBJECT, "Xenon feedback").putExtra(android.content.Intent.EXTRA_TEXT, t), "Share feedback")) } catch (_: Throwable) { Toaster.show("Couldn't open the share sheet") }
-    }
-
     // ---------------------------------------------------------------- settings: Notifications and App, added to the Settings page under the profile
     fun settings(s: Page, version: String, state: () -> JSONObject?, check: () -> Unit, install: () -> Unit, notifOn: Boolean, setNotif: (Boolean) -> Unit): (JSONObject) -> Unit {
         val ctx = Host.act

@@ -70,6 +70,8 @@ object Api {
     fun stop(chatId: String?, base: String = Cfg.SPACE) { space("stop", Session.token(), chatId ?: "", base = base) }
     fun checkLink(url: String): Boolean = space("check_link", Session.token(), url, timeoutMs = 25000).getString(0).trim() == "OK"
     fun transcribe(b64: String, mode: String): String = space("transcribe", Session.token(), b64, mode, timeoutMs = 180000).getString(0)
+    /** one rating to the private feedback store (the server rebuilds and size-checks it); throws unless it was saved */
+    fun feedback(payload: String) { val r = space("feedback", Session.token(), payload, timeoutMs = 30000).getString(0); if (r != "OK") throw Exception(r) }
     fun warm() { space("warm", Session.token(), timeoutMs = 20000) }
     fun speak(text: String): String = space("speak", Session.token(), text, timeoutMs = 60000).getString(0)
     fun deleteAccount(password: String): String = space("delete_account", Session.token(), password, timeoutMs = 60000).getString(0)

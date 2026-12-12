@@ -812,6 +812,89 @@ def speak(access_token: str, text: str) -> str:
         print("tts error:", repr(e)[:200], flush=True)
         return json.dumps({"error": "Couldn't say that."})
 
+# ---------------------------------------------------------------- feedback (thumbs up / down from the app). Kept in a PRIVATE Supabase Storage bucket: no app key can read it, only this server.
+# Anyone signed in can add a rating (rate-limited, size-limited, every field cut to a safe size). Reading needs the owner's feedback key: only its SHA-256 lives here,
+# the page /feedback asks for the key, wrong guesses are slowed down. Entries carry a short anonymous tag, never an account id.
+import hmac, secrets, hashlib, datetime, collections
+FB_BUCKET = "feedback"; FB_KEY_HASH = "72cc848a397d7eb3d9b0a9f55baebfdcff288d1b94bb6c4ad28d13b78ea0f2cf"
+FB_HITS = collections.defaultdict(collections.deque); FB_FAILS = collections.deque(); FB_READY = {"ok": False}
+FB_NAME = re.compile(r"^\d{13}-[0-9a-f]{6}\.json$")
+def _fb_ready() -> bool:
+    if FB_READY["ok"]: return True
+    try:
+        r = http.post(f"{SUPABASE_URL}/storage/v1/bucket", json={"id": FB_BUCKET, "name": FB_BUCKET, "public": False, "file_size_limit": 600000}, headers=_admin_headers())
+        if r.status_code in (200, 201, 409) or "already exists" in r.text.lower(): FB_READY["ok"] = True
+        else: print("feedback bucket:", r.status_code, r.text[:160], flush=True)
+    except Exception as e: print("feedback bucket error:", repr(e)[:160], flush=True)
+    return FB_READY["ok"]
+def _fb_clip(v, n): return v[:n] if isinstance(v, str) else ""
+@app.api(name="feedback", concurrency_limit=4, time_limit=30)
+def feedback(access_token: str, payload: str) -> str:
+    """one rating -> 'OK' or 'ERR message'. The payload is checked field by field and rebuilt, never stored as sent."""
+    try: uid = user_from_token(access_token)
+    except PermissionError: return "ERR Please sign in again."
+    now = time.time(); q = FB_HITS[uid]
+    if len(FB_HITS) > 2000: _sweep(FB_HITS, now, 3600)
+    while q and now - q[0] > 3600: q.popleft()
+    if len(q) >= 30: return "ERR Too many ratings this hour."
+    try:
+        if not isinstance(payload, str) or len(payload) > 600_000: return "ERR Too big."
+        j = json.loads(payload); rating = j.get("rating")
+        if rating not in ("up", "down"): return "ERR Bad rating."
+        msgs = []
+        for m in (j.get("messages") or [])[:200]:
+            if isinstance(m, dict) and m.get("role") in ("user", "assistant"): msgs.append({"role": m["role"], "text": _fb_clip(m.get("text"), 20000)})
+        n = j.get("reply_number"); n = n if isinstance(n, int) and 0 <= n < 100000 else 0
+        entry = {"time": datetime.datetime.now(datetime.timezone.utc).strftime("%Y-%m-%d %H:%M UTC"), "from": hashlib.sha256(uid.encode()).hexdigest()[:8], "rating": rating,
+                 "note": _fb_clip(j.get("note"), 1000), "chat": _fb_clip(j.get("chat"), 120), "reply_number": n, "messages": msgs}
+        body = json.dumps(entry, ensure_ascii=False).encode()
+        if len(body) > 500_000: return "ERR Too big."
+        if not _fb_ready(): return "ERR Not ready."
+        name = f"{int(now * 1000):013d}-{secrets.token_hex(3)}.json"
+        r = http.post(f"{SUPABASE_URL}/storage/v1/object/{FB_BUCKET}/{name}", content=body, headers={**_admin_headers(), "Content-Type": "application/json"})
+        if r.status_code not in (200, 201): print("feedback save:", r.status_code, r.text[:160], flush=True); return "ERR Couldn't save."
+        q.append(now); return "OK"
+    except Exception as e:
+        print("feedback error:", repr(e)[:160], flush=True); return "ERR Couldn't save."
+
+def _fb_owner(key) -> str | None:
+    """None if the key is right, else the message to show. The right key always works (so nobody can lock the owner out by guessing);
+    a wrong one costs the guesser a growing wait, and the key is 192 random bits anyway."""
+    now = time.time()
+    if isinstance(key, str) and len(key) <= 200 and hmac.compare_digest(hashlib.sha256(key.encode()).hexdigest(), FB_KEY_HASH): return None
+    while FB_FAILS and now - FB_FAILS[0] > 600: FB_FAILS.popleft()
+    FB_FAILS.append(now); time.sleep(min(3.0, 0.2 * len(FB_FAILS)))
+    return "Wrong key."
+@app.api(name="feedback_list", concurrency_limit=2, time_limit=60)
+def feedback_list(key: str, before: str = "") -> str:
+    """owner only: the newest 30 ratings older than `before` (a file name) -> JSON {"items": [...], "next": name or ""}"""
+    bad = _fb_owner(key)
+    if bad: return json.dumps({"error": bad})
+    try:
+        if not _fb_ready(): return json.dumps({"error": "The feedback store isn't ready."})
+        r = http.post(f"{SUPABASE_URL}/storage/v1/object/list/{FB_BUCKET}", json={"prefix": "", "limit": 1000, "sortBy": {"column": "name", "order": "desc"}}, headers=_admin_headers())
+        r.raise_for_status()
+        names = [o["name"] for o in r.json() if FB_NAME.match(o.get("name", ""))]
+        if before and FB_NAME.match(before): names = [n for n in names if n < before]
+        page = names[:30]
+        def one(n):
+            g = http.get(f"{SUPABASE_URL}/storage/v1/object/{FB_BUCKET}/{n}", headers=_admin_headers())
+            d = g.json() if g.status_code == 200 else {"rating": "?", "note": "(couldn't read)", "messages": []}
+            d["id"] = n; return d
+        items = list(POOL.map(one, page))
+        return json.dumps({"items": items, "next": page[-1] if len(names) > 30 else ""})
+    except Exception as e:
+        print("feedback list error:", repr(e)[:160], flush=True); return json.dumps({"error": "Couldn't read the feedback."})
+@app.api(name="feedback_delete", concurrency_limit=2, time_limit=20)
+def feedback_delete(key: str, name: str) -> str:
+    bad = _fb_owner(key)
+    if bad: return "ERR " + bad
+    if not isinstance(name, str) or not FB_NAME.match(name): return "ERR Bad name."
+    try:
+        r = http.request("DELETE", f"{SUPABASE_URL}/storage/v1/object/{FB_BUCKET}/{name}", headers=_admin_headers())
+        return "OK" if r.status_code in (200, 204) else "ERR Couldn't delete."
+    except Exception: return "ERR Couldn't delete."
+
 # ---------------------------------------------------------------- delete account (needs the password; removes the login, profile, chats, messages and every picture file)
 DEL_HITS = collections.defaultdict(collections.deque)
 @app.api(name="delete_account", concurrency_limit=2, time_limit=60)

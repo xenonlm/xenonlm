@@ -1,0 +1,34 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+  <meta name="theme-color" content="#18181b">
+  <meta name="robots" content="noindex, nofollow">
+  <meta name="referrer" content="no-referrer">
+  <title>Feedback</title>
+  <link rel="icon" type="image/png" sizes="32x32" href="/xenon-32.png?v=%%V%%">
+  <link rel="stylesheet" href="/feedback.css?v=%%V%%">
+</head>
+<body>
+  <main>
+    <header>
+      <h1>Feedback</h1>
+      <div id="tools" hidden>
+        <button class="chip on" data-f="all">All</button><button class="chip" data-f="down">Bad</button><button class="chip" data-f="up">Good</button>
+        <button class="chip quiet" id="lock">Lock</button>
+      </div>
+    </header>
+    <form id="gate">
+      <p>Enter the feedback key. It stays in this tab only and is gone when you close it.</p>
+      <input id="key" type="password" autocomplete="off" autocapitalize="off" spellcheck="false" placeholder="Key" aria-label="Feedback key">
+      <button class="go" type="submit">Open</button>
+      <p id="err" class="err" hidden></p>
+    </form>
+    <p id="info" class="info" hidden></p>
+    <section id="list"></section>
+    <button class="go more" id="more" hidden>Load older</button>
+  </main>
+  <script src="/feedback.js?v=%%V%%"></script>
+</body>
+</html>

@@ -6,17 +6,16 @@ import org.json.JSONObject
 import java.io.File
 import java.util.concurrent.Executors
 
-/** Thumbs up / down on replies. Every rating is appended to one file in the app's private storage (no other app can open it, nothing is uploaded).
- *  A thumbs-down keeps the whole chat and what went wrong; a thumbs-up keeps just the reply and the question before it.
- *  The file is capped at 1.5 MB (the oldest lines go first) so it stays light on older phones. */
+/** Thumbs up / down on replies. A rating goes to the developer's private feedback store (nobody else can read it; the server checks and rebuilds every field).
+ *  A thumbs-down carries the whole chat and what went wrong; a thumbs-up carries just the reply and the question before it.
+ *  If the phone is offline the rating waits in a small file in the app's private storage and is sent the next time the app is open. */
 object Feedback {
-    private const val CAP = 1_500_000L
-    private lateinit var file: File
+    private lateinit var queue: File
     private val io = Executors.newSingleThreadExecutor()
     private val marks = LinkedHashMap<Long, Int>()          // message number -> 1 (up) or -1 (down); only the latest 300 are remembered
 
     fun init(c: Context) {
-        file = File(c.applicationContext.filesDir, "feedback.jsonl")
+        queue = File(c.applicationContext.filesDir, "feedback-waiting.jsonl")
         Prefs.str("rated")?.split(',')?.forEach { p -> val k = p.split(':'); if (k.size == 2) marks[k[0].toLongOrNull() ?: return@forEach] = k[1].toIntOrNull() ?: return@forEach }
     }
     fun rating(id: Long?): Int = if (id == null) 0 else marks[id] ?: 0
@@ -30,20 +29,24 @@ object Feedback {
         val id = m.id ?: return; remember(id, r)
         val at = chat.indexOfFirst { it === m }.takeIf { it >= 0 } ?: chat.size - 1
         val msgs = if (r < 0) chat.filter { it.role == "user" || it.role == "assistant" } else chat.subList(Math.max(0, at - 1), at + 1)
-        val j = JSONObject().put("time", java.time.Instant.now().toString()).put("rating", if (r > 0) "up" else "down").put("note", note.trim().take(1000)).put("chat", title)
+        val j = JSONObject().put("rating", if (r > 0) "up" else "down").put("note", note.trim().take(1000)).put("chat", title.take(120))
             .put("reply_number", chat.take(at + 1).count { it.role == "assistant" })
             .put("messages", JSONArray(msgs.map { JSONObject().put("role", it.role).put("text", it.content.take(20000)) }))
-        append(j.toString())
+        io.execute { try { queue.appendText(j.toString() + "\n") } catch (_: Throwable) {}; flushNow() }
     }
-    fun clear(m: Msg) { val id = m.id ?: return; remember(id, 0); append(JSONObject().put("time", java.time.Instant.now().toString()).put("rating", "removed").put("reply_number", 0).toString()) }
+    /** a take-back only changes the thumb on this phone; what was already sent stays with the developer */
+    fun clear(m: Msg) { val id = m.id ?: return; remember(id, 0) }
 
-    private fun append(line: String) = io.execute {
+    /** sends what is waiting, oldest first; whatever fails stays for next time */
+    fun flush() = io.execute { flushNow() }
+    private fun flushNow() {
         try {
-            if (file.exists() && file.length() > CAP) { val keep = file.readLines().let { it.subList(it.size / 2, it.size) }; file.writeText(keep.joinToString("\n", postfix = "\n")) }
-            file.appendText(line + "\n")
+            if (!queue.exists() || Session.token().isNullOrEmpty()) return
+            val left = ArrayList<String>()
+            for (line in queue.readLines()) { if (line.isBlank()) continue; if (left.isNotEmpty()) { left.add(line); continue }; try { Api.feedback(line) } catch (e: Throwable) { if (!permanent(e)) left.add(line) } }
+            if (left.isEmpty()) queue.delete() else queue.writeText(left.joinToString("\n", postfix = "\n").takeLast(2_000_000))
         } catch (_: Throwable) {}
     }
-    /** how many ratings are saved, and the most recent part of the file as text (for sharing; the last 300 KB at most so the share sheet stays fast) */
-    fun count(): Int = try { if (file.exists()) file.useLines { s -> s.count { it.contains("\"rating\":\"down\"") || it.contains("\"rating\":\"up\"") } } else 0 } catch (_: Throwable) { 0 }
-    fun export(): String = try { if (!file.exists()) "" else file.readText().let { if (it.length > 300_000) it.substring(it.length - 300_000).substringAfter('\n') else it } } catch (_: Throwable) { "" }
+    /** a rating the server refused for being malformed or too big will never be accepted: drop it instead of retrying forever */
+    private fun permanent(e: Throwable): Boolean { val m = e.message ?: return false; return m.startsWith("ERR Too big") || m.startsWith("ERR Bad") }
 }

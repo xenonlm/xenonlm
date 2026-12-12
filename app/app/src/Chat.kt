@@ -127,7 +127,7 @@ class MainView(private val ctx: Context, private val pf: Platform) : Shell(ctx),
     fun start() {
         val cp = Cache.profile(); if (cp != null) { App.name = cp.first; App.avatarPath = cp.second; paintProfile() }
         Cache.chats()?.let { App.chats = ArrayList(it); App.chatsLoaded = true }
-        sidebar.render(); renderModels(); fetchModels(); fetchWebAvail(); Ctx.load()
+        sidebar.render(); renderModels(); fetchModels(); fetchWebAvail(); Ctx.load(); Feedback.flush()
         val idle = System.currentTimeMillis() - Prefs.long("active") > 10 * 60 * 1000; val spot = Prefs.str("spotChat")
         if (!idle && spot != null && App.chats.any { it.id == spot }) openChat(spot) else newChat()
         App.touch(); loadProfile(); loadChats { ok -> netBanner(if (ok) null else offlineMsg()); if (ok && App.chatId != null && App.chats.none { it.id == App.chatId }) newChat() }
@@ -352,7 +352,7 @@ class MainView(private val ctx: Context, private val pf: Platform) : Shell(ctx),
         when {
             now != 0 && (now > 0) == up -> { Feedback.clear(m); refreshList() }                                     // the same thumb again takes it back
             up -> { Feedback.save(title, App.messages, m, 1, ""); refreshList() }
-            else -> { hideKeyboard(); Dialogs.dislike { note -> Feedback.save(title, App.messages, m, -1, note); refreshList(); Toaster.show("Saved on this phone") } }
+            else -> { hideKeyboard(); Dialogs.dislike { note -> Feedback.save(title, App.messages, m, -1, note); refreshList(); Toaster.show("Thanks, sent") } }
         }
     }
     override fun speaking(m: Msg) = sayMsg === m
@@ -530,7 +530,6 @@ class MainView(private val ctx: Context, private val pf: Platform) : Shell(ctx),
         fun item(icon: String, label: String, color: Int, tap: () -> Unit) = LinearLayout(ctx).apply { orientation = LinearLayout.HORIZONTAL; gravity = Gravity.CENTER_VERTICAL; setPadding(ctx.px(16f), ctx.px(13f), ctx.px(16f), ctx.px(13f)); isClickable = true; pressFx()
             addView(Ico(ctx, icon, 20, 1.8f, color), LinearLayout.LayoutParams(ctx.px(20f), ctx.px(20f)).apply { rightMargin = ctx.px(12f) }); addView(text(ctx, label, 15f, color)); setOnClickListener { tap() } }
         fun bleed() = lp(MATCH, WRAP).apply { leftMargin = -ctx.px(10f); rightMargin = -ctx.px(10f) }
-        list.addView(item("share", "Share feedback file", Pal.MUTED) { Dialogs.shareFeedback() }, bleed())
         list.addView(item("link", "Privacy policy", Pal.MUTED) { pf.openUrl("${Cfg.SITE}/#privacy") }, bleed())
         list.addView(item("out", "Sign out", Pal.MUTED) { s.close { signOut() } }, bleed())
         list.addView(item("trash", "Delete account", Pal.DANGER) { s.close { deleteAccount() } }, bleed())

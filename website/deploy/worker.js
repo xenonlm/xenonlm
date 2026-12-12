@@ -33,6 +33,7 @@ export default {
     h.set("Strict-Transport-Security", "max-age=31536000; includeSubDomains");
     h.set("X-Frame-Options", "DENY"); h.set("Cross-Origin-Opener-Policy", "same-origin");
     h.set("Permissions-Policy", "microphone=(self), camera=(), geolocation=(), payment=(), usb=(), bluetooth=(), serial=()");
+    if (url.pathname === "/feedback" || url.pathname === "/feedback.html") { h.set("X-Robots-Tag", "noindex, nofollow"); h.set("Cache-Control", "no-store"); h.set("Referrer-Policy", "no-referrer"); }      // the owner-only feedback reader
     if (url.pathname === "/sw.js") h.set("Service-Worker-Allowed", "/");
     return new Response(res.body, { status: res.status, headers: h });
   },
