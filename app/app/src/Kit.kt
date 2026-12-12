@@ -209,6 +209,21 @@ class Switch2(ctx: Context) : View(ctx) {
 // ------------------------------------------------------------------ a pop-up menu next to a button (the "+" menu, the model menu, a chat's menu)
 class MenuItem(val label: String, val icon: String? = null, val sub: String? = null, val kind: String = "normal" /* normal | danger | switch | check */, val on: Boolean = false, val closeOnTap: Boolean = true, val onTap: (Switch2?) -> Unit)
 
+fun menuRow(ctx: Context, it: MenuItem, close: () -> Unit): View {
+    val row = LinearLayout(ctx).apply { orientation = LinearLayout.HORIZONTAL; gravity = Gravity.CENTER_VERTICAL; setPadding(ctx.px(14f), ctx.px(12f), ctx.px(14f), ctx.px(12f)); isClickable = true; isFocusable = true }
+    val tint = if (it.kind == "danger") Pal.DANGER else Pal.TEXT
+    if (it.icon != null) row.addView(Ico(ctx, it.icon, 19, 1.8f, if (it.kind == "danger") Pal.DANGER else Pal.MUTED), LinearLayout.LayoutParams(ctx.px(19f), ctx.px(19f)).apply { rightMargin = ctx.px(12f) })
+    val col = LinearLayout(ctx).apply { orientation = LinearLayout.VERTICAL }
+    col.addView(text(ctx, it.label, 15f, tint)); if (it.sub != null) col.addView(text(ctx, it.sub, 12.5f, Pal.MUTED))
+    row.addView(col, lp(0, WRAP, 1f))
+    var sw: Switch2? = null
+    if (it.kind == "switch") { sw = Switch2(ctx); sw.setOn(it.on, now = true); row.addView(sw, LinearLayout.LayoutParams(WRAP, WRAP).apply { leftMargin = ctx.px(12f) }) }
+    if (it.kind == "check") { row.addView(Ico(ctx, "check", 19, 1.8f, if (it.on) Pal.TEXT else Color.TRANSPARENT), LinearLayout.LayoutParams(ctx.px(19f), ctx.px(19f)).apply { leftMargin = ctx.px(12f) }) }
+    row.pressFx()
+    row.setOnClickListener { _ -> if (it.kind == "switch") { sw?.setOn(!sw.on); it.onTap(sw) } else { if (it.closeOnTap) close(); it.onTap(null) } }
+    return row
+}
+
 object Pop {
     /** above: the menu's bottom edge sits 10 above the button (below: 4 under it). alignRightMinus: place its left edge this many dp left of the button's right edge (the chat-row menu). */
     fun show(anchor: View, items: List<MenuItem>, above: Boolean = true, minDp: Int = 170, leftFromRight: Int = -1, widthDp: Int = -1, gapDp: Float = if (above) 10f else 4f, center: Boolean = false, onClose: (() -> Unit)? = null): () -> Unit {
@@ -216,20 +231,7 @@ object Pop {
         val catcher = FrameLayout(ctx); catcher.isClickable = true
         val card = LinearLayout(ctx).apply { orientation = LinearLayout.VERTICAL; background = box(Pal.S1, 16f, ctx, Pal.LINE_HI); setPadding(ctx.px(6f), ctx.px(6f), ctx.px(6f), ctx.px(6f)); elevation = ctx.fdp(14f); minimumWidth = ctx.px(minDp.toFloat()) }
         var closed = false; lateinit var dismiss: () -> Unit
-        for (it in items) {
-            val row = LinearLayout(ctx).apply { orientation = LinearLayout.HORIZONTAL; gravity = Gravity.CENTER_VERTICAL; setPadding(ctx.px(14f), ctx.px(12f), ctx.px(14f), ctx.px(12f)); isClickable = true; isFocusable = true }
-            val tint = if (it.kind == "danger") Pal.DANGER else Pal.TEXT
-            if (it.icon != null) row.addView(Ico(ctx, it.icon, 19, 1.8f, if (it.kind == "danger") Pal.DANGER else Pal.MUTED), LinearLayout.LayoutParams(ctx.px(19f), ctx.px(19f)).apply { rightMargin = ctx.px(12f) })
-            val col = LinearLayout(ctx).apply { orientation = LinearLayout.VERTICAL }
-            col.addView(text(ctx, it.label, 15f, tint)); if (it.sub != null) col.addView(text(ctx, it.sub, 12.5f, Pal.MUTED))
-            row.addView(col, lp(0, WRAP, 1f))
-            var sw: Switch2? = null
-            if (it.kind == "switch") { sw = Switch2(ctx); sw.setOn(it.on, now = true); row.addView(sw, LinearLayout.LayoutParams(WRAP, WRAP).apply { leftMargin = ctx.px(12f) }) }
-            if (it.kind == "check") { row.addView(Ico(ctx, "check", 19, 1.8f, if (it.on) Pal.TEXT else Color.TRANSPARENT), LinearLayout.LayoutParams(ctx.px(19f), ctx.px(19f)).apply { leftMargin = ctx.px(12f) }) }
-            row.pressFx()
-            row.setOnClickListener { _ -> if (it.kind == "switch") { sw?.setOn(!sw.on); it.onTap(sw) } else { if (it.closeOnTap) dismiss(); it.onTap(null) } }
-            card.addView(row, lp(MATCH, WRAP))
-        }
+        for (it in items) card.addView(menuRow(ctx, it) { dismiss() }, lp(MATCH, WRAP))
         dismiss = {
             if (!closed) { closed = true; Back.remove(dismiss); onClose?.invoke(); catcher.setOnClickListener(null)
                 Motion.leave(card) { root.removeView(catcher) } }
@@ -278,14 +280,18 @@ class Sheet(private val widthDp: Int = 420, private val bottom: Boolean = false)
         val w = if (bottom) Math.min(ctx.px(420f), Host.root.width - ctx.px(20f)) else Math.min(ctx.px(widthDp.toFloat()), Host.root.width - ctx.px(38f))
         layer.addView(scroller, FrameLayout.LayoutParams(w, WRAP, if (bottom) Gravity.BOTTOM or Gravity.CENTER_HORIZONTAL else Gravity.CENTER))
         pad(); Insets.listeners.add(insetsCb)
-        Host.root.addView(layer, FrameLayout.LayoutParams(MATCH, MATCH)); Motion.fadeIn(scrim); Motion.arrive(scroller); Bars.push(Pal.SCRIM)
+        Host.root.addView(layer, FrameLayout.LayoutParams(MATCH, MATCH)); Motion.fadeIn(scrim); Bars.push(Pal.SCRIM)
+        if (bottom) { scroller.alpha = 0f; scroller.post { scroller.translationY = scroller.height.toFloat() + ctx.fdp(24f); scroller.alpha = 1f; scroller.animate().translationY(0f).setDuration(Motion.MOVE + 40).setInterpolator(Motion.CURVE).setListener(null).start() } }
+        else Motion.arrive(scroller)
         Back.push(backCb); return this
     }
     fun close(after: (() -> Unit)? = null) {
         if (closing) return; closing = true; Back.remove(backCb); Insets.listeners.remove(insetsCb)
         (ctx.getSystemService(Context.INPUT_METHOD_SERVICE) as android.view.inputmethod.InputMethodManager).hideSoftInputFromWindow(layer.windowToken, 0)
         layer.isClickable = false; scrim.setOnClickListener(null); Bars.pop(Pal.SCRIM); scrim.animate().alpha(0f).setDuration(Motion.CHANGE).start()
-        Motion.leave(scroller) { Host.root.removeView(layer) }; onClose?.invoke(); after?.invoke()
+        if (bottom) { scroller.animate().cancel(); scroller.animate().translationY(scroller.height.toFloat() + ctx.fdp(24f)).setDuration(Motion.MOVE - 40).setInterpolator(Motion.CURVE).setListener(null).withEndAction { Host.root.removeView(layer) }.start() }
+        else Motion.leave(scroller) { Host.root.removeView(layer) }
+        onClose?.invoke(); after?.invoke()
     }
 }
 

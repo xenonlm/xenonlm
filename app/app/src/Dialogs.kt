@@ -96,92 +96,148 @@ object Dialogs {
         val t = text(ctx, label, 14f, if (on) Pal.INK else Pal.MUTED, weight = 550); t.gravity = Gravity.CENTER; t.setPadding(ctx.px(14f), ctx.px(8f), ctx.px(14f), ctx.px(8f)); t.isClickable = true; t.maxLines = 1
         t.background = if (on) box(Pal.TEXT, 12f, ctx, Color.TRANSPARENT) else box(Pal.S1, 12f, ctx, Pal.LINE); t.setOnClickListener { tap() }; return t
     }
-    /** Send later: a week strip (seven equal days, nothing cut off), a clock of three steppers that share one baseline, quick picks, and a live summary.
-     *  Arrows repeat while held. Going past 11 to 12 flips AM/PM, like a real clock. */
-    fun schedule(preview: String, done: (Long) -> Unit) {
+    private class Choice(ctx: Context, val view: FrameLayout, private val lines: List<Pair<TextView, Int>>) {
+        private val fill = View(ctx).apply { background = box(Pal.TEXT, 14f, ctx, Color.TRANSPARENT); alpha = 0f }
+        private var on = false; private var anim: android.animation.ValueAnimator? = null
+        init { view.background = box(Pal.S1, 14f, ctx, Pal.LINE); view.addView(fill, 0, FrameLayout.LayoutParams(MATCH, MATCH)); view.isClickable = true; view.pressFx() }
+        fun set(v: Boolean, now: Boolean = false) {
+            if (v == on && !now) return; on = v; view.isSelected = v; anim?.cancel(); val from = fill.alpha; val to = if (v) 1f else 0f; val ev = android.animation.ArgbEvaluator()
+            fun paint(f: Float) { fill.alpha = f; for ((t, off) in lines) t.setTextColor(ev.evaluate(f, off, Pal.INK) as Int) }
+            if (now) { paint(to); return }
+            anim = android.animation.ValueAnimator.ofFloat(from, to).apply { duration = Motion.CHANGE + 40; interpolator = Motion.CURVE; addUpdateListener { paint(it.animatedValue as Float) }; start() }
+        }
+    }
+    private fun choice(ctx: Context, top: String, bottom: String, topSize: Float, bottomSize: Float, topColor: Int, bottomColor: Int, padV: Float): Choice {
+        val f = FrameLayout(ctx); val col = LinearLayout(ctx).apply { orientation = LinearLayout.VERTICAL; gravity = Gravity.CENTER; setPadding(ctx.px(4f), ctx.px(padV), ctx.px(4f), ctx.px(padV + 1f)) }
+        val a = text(ctx, top, topSize, topColor, weight = 600).apply { gravity = Gravity.CENTER; maxLines = 1 }; val b = text(ctx, bottom, bottomSize, bottomColor, weight = if (bottomSize > 15f) 650 else 400).apply { gravity = Gravity.CENTER; maxLines = 1 }
+        col.addView(a, lp(MATCH, WRAP)); col.addView(b, lp(MATCH, WRAP).apply { topMargin = ctx.px(1f) }); f.addView(col, FrameLayout.LayoutParams(MATCH, WRAP))
+        return Choice(ctx, f, listOf(a to topColor, b to bottomColor))
+    }
+    private fun roll(t: TextView, v: String, up: Boolean) {
+        if (t.text.toString() == v) return
+        val d = t.context.fdp(10f) * (if (up) -1f else 1f); t.animate().cancel()
+        t.animate().translationY(d).alpha(0f).setDuration(60).setInterpolator(Motion.CURVE).setListener(null).withEndAction { t.text = v; t.translationY = -d; t.animate().translationY(0f).alpha(1f).setDuration(Motion.CHANGE).setInterpolator(Motion.CURVE).start() }.start()
+    }
+    private fun expand(v: View, open: Boolean) {
+        v.animate().cancel()
+        if (open) {
+            v.measure(View.MeasureSpec.makeMeasureSpec((v.parent as View).width - (v.parent as View).paddingLeft - (v.parent as View).paddingRight, View.MeasureSpec.EXACTLY), View.MeasureSpec.makeMeasureSpec(0, View.MeasureSpec.UNSPECIFIED))
+            val full = v.measuredHeight; v.layoutParams.height = 0; v.visibility = View.VISIBLE; v.alpha = 0f
+            android.animation.ValueAnimator.ofFloat(0f, 1f).apply { duration = Motion.MOVE; interpolator = Motion.CURVE; addUpdateListener { val f = it.animatedValue as Float; v.layoutParams.height = (full * f).toInt(); v.alpha = f; v.requestLayout() }
+                addListener(object : android.animation.AnimatorListenerAdapter() { override fun onAnimationEnd(x: android.animation.Animator) { v.layoutParams.height = WRAP; v.requestLayout() } }); start() }
+        } else {
+            val from = v.height
+            android.animation.ValueAnimator.ofFloat(1f, 0f).apply { duration = Motion.CHANGE + 40; interpolator = Motion.CURVE; addUpdateListener { val f = it.animatedValue as Float; v.layoutParams.height = (from * f).toInt(); v.alpha = f; v.requestLayout() }
+                addListener(object : android.animation.AnimatorListenerAdapter() { override fun onAnimationEnd(x: android.animation.Animator) { v.visibility = View.GONE; v.layoutParams.height = WRAP } }); start() }
+        }
+    }
+
+    /** Send later: the message, three quick times, and one button that says when it goes. The full day and time picker opens only when asked for. */
+    fun schedule(draft: String, where: String, done: (String, Long) -> Unit) {
         val ctx = Host.act; val s = Sheet(380, bottom = true)
         s.title("Send later")
-        s.add(text(ctx, preview.replace(Regex("\\s+"), " ").take(120), 14f, Pal.MUTED, lh = 1.45f).apply { maxLines = 2; ellipsize = android.text.TextUtils.TruncateAt.END })
-        fun dayOf(c: java.util.Calendar): Int { val t = java.util.Calendar.getInstance(); return ((c.timeInMillis - t.apply { set(java.util.Calendar.HOUR_OF_DAY, 0); set(java.util.Calendar.MINUTE, 0); set(java.util.Calendar.SECOND, 0); set(java.util.Calendar.MILLISECOND, 0) }.timeInMillis) / 86_400_000L).toInt() }
-        val start = java.util.Calendar.getInstance().apply { add(java.util.Calendar.MINUTE, 60); set(java.util.Calendar.MINUTE, (get(java.util.Calendar.MINUTE) + 4) / 5 * 5); set(java.util.Calendar.SECOND, 0); set(java.util.Calendar.MILLISECOND, 0) }
-        var day = dayOf(start).coerceIn(0, 6); var h12 = start.get(java.util.Calendar.HOUR).let { if (it == 0) 12 else it }; var min = start.get(java.util.Calendar.MINUTE); var pm = start.get(java.util.Calendar.AM_PM) == java.util.Calendar.PM
+        val msg = field(ctx, "Message", multiline = true, sizeDp = 15.5f).apply { setText(draft); filters = arrayOf(android.text.InputFilter.LengthFilter(8000)); maxLines = 5; minLines = 2; gravity = Gravity.TOP
+            inputType = android.text.InputType.TYPE_CLASS_TEXT or android.text.InputType.TYPE_TEXT_FLAG_MULTI_LINE or android.text.InputType.TYPE_TEXT_FLAG_CAP_SENTENCES }
+        s.add(msg); s.add(text(ctx, where, 13f, Pal.FAINT).apply { maxLines = 1; ellipsize = android.text.TextUtils.TruncateAt.END; setPadding(ctx.px(4f), 0, ctx.px(4f), 0) }, -8f)
+        val C = java.util.Calendar.getInstance()
+        fun dayOf(c: java.util.Calendar): Int { val t = java.util.Calendar.getInstance().apply { set(java.util.Calendar.HOUR_OF_DAY, 0); set(java.util.Calendar.MINUTE, 0); set(java.util.Calendar.SECOND, 0); set(java.util.Calendar.MILLISECOND, 0) }; return ((c.timeInMillis - t.timeInMillis) / 86_400_000L).toInt() }
+        fun round5(c: java.util.Calendar) = c.apply { set(java.util.Calendar.MINUTE, (get(java.util.Calendar.MINUTE) + 4) / 5 * 5); set(java.util.Calendar.SECOND, 0); set(java.util.Calendar.MILLISECOND, 0) }
+        var day = 0; var h12 = 12; var min = 0; var pm = false
         fun at(): Long { val c = java.util.Calendar.getInstance(); c.add(java.util.Calendar.DAY_OF_YEAR, day); c.set(java.util.Calendar.HOUR, h12 % 12); c.set(java.util.Calendar.AM_PM, if (pm) java.util.Calendar.PM else java.util.Calendar.AM); c.set(java.util.Calendar.MINUTE, min); c.set(java.util.Calendar.SECOND, 0); c.set(java.util.Calendar.MILLISECOND, 0); return c.timeInMillis }
-        lateinit var refresh: () -> Unit
-        // the week: built once, only the selection changes
-        val week = LinearLayout(ctx).apply { orientation = LinearLayout.HORIZONTAL }; val cells = ArrayList<Triple<LinearLayout, CssText, CssText>>()
+        fun load(c: java.util.Calendar) { day = dayOf(c).coerceIn(0, 6); pm = c.get(java.util.Calendar.AM_PM) == java.util.Calendar.PM; h12 = c.get(java.util.Calendar.HOUR).let { if (it == 0) 12 else it }; min = c.get(java.util.Calendar.MINUTE) / 5 * 5 }
+        lateinit var refresh: (Boolean) -> Unit
+        var picked = 0; var custom = false
+        val tf = java.text.SimpleDateFormat("h:mm a", java.util.Locale.US)
+        val quick = ArrayList<Pair<String, () -> java.util.Calendar>>()
+        quick.add("In 1 hour" to { round5(java.util.Calendar.getInstance().apply { add(java.util.Calendar.MINUTE, 60) }) })
+        if (C.get(java.util.Calendar.HOUR_OF_DAY) < 19) quick.add("Tonight" to { java.util.Calendar.getInstance().apply { set(java.util.Calendar.HOUR_OF_DAY, 20); set(java.util.Calendar.MINUTE, 0) } })
+        else quick.add("In 3 hours" to { round5(java.util.Calendar.getInstance().apply { add(java.util.Calendar.MINUTE, 180) }) })
+        quick.add("Tomorrow" to { java.util.Calendar.getInstance().apply { add(java.util.Calendar.DAY_OF_YEAR, 1); set(java.util.Calendar.HOUR_OF_DAY, 9); set(java.util.Calendar.MINUTE, 0) } })
+        val quickRow = LinearLayout(ctx).apply { orientation = LinearLayout.HORIZONTAL }; val quickC = ArrayList<Choice>()
+        for ((i, q) in quick.withIndex()) {
+            val c = choice(ctx, q.first, tf.format(q.second().time), 14f, 12.5f, Pal.TEXT, Pal.FAINT, 10f)
+            c.view.contentDescription = "${q.first}, ${tf.format(q.second().time)}"; c.view.setOnClickListener { picked = i; custom = false; load(q.second()); refresh(true) }
+            quickC.add(c); quickRow.addView(c.view, lp(0, WRAP, 1f).apply { if (i > 0) leftMargin = ctx.px(8f) })
+        }
+        val moreIco = Ico(ctx, "chev", 18, 1.8f, Pal.MUTED)
+        val more = LinearLayout(ctx).apply { orientation = LinearLayout.HORIZONTAL; gravity = Gravity.CENTER_VERTICAL; setPadding(ctx.px(4f), ctx.px(10f), ctx.px(4f), ctx.px(10f)); isClickable = true; pressFx() }
+        val moreT = text(ctx, "Pick a day and time", 14.5f, Pal.MUTED); more.addView(moreT, lp(0, WRAP, 1f)); more.addView(moreIco, lp(ctx.px(18f), ctx.px(18f)))
+        val picker = LinearLayout(ctx).apply { orientation = LinearLayout.VERTICAL; visibility = View.GONE }
+        val week = LinearLayout(ctx).apply { orientation = LinearLayout.HORIZONTAL }; val days = ArrayList<Choice>()
         val wd = java.text.SimpleDateFormat("EEE", java.util.Locale.US)
         for (i in 0..6) {
             val c = java.util.Calendar.getInstance().apply { add(java.util.Calendar.DAY_OF_YEAR, i) }
-            val top = text(ctx, if (i == 0) "Today" else wd.format(c.time), 11.5f, Pal.FAINT, weight = 600).apply { gravity = Gravity.CENTER; maxLines = 1 }
-            val num = text(ctx, c.get(java.util.Calendar.DAY_OF_MONTH).toString(), 17f, Pal.TEXT, weight = 650).apply { gravity = Gravity.CENTER }
-            val cell = LinearLayout(ctx).apply { orientation = LinearLayout.VERTICAL; gravity = Gravity.CENTER; setPadding(0, ctx.px(8f), 0, ctx.px(9f)); isClickable = true; contentDescription = if (i == 0) "Today" else java.text.SimpleDateFormat("EEEE d MMMM", java.util.Locale.US).format(c.time)
-                addView(top, lp(MATCH, WRAP)); addView(num, lp(MATCH, WRAP).apply { topMargin = ctx.px(2f) }); setOnClickListener { day = i; refresh() } }
-            cells.add(Triple(cell, top, num)); week.addView(cell, lp(0, WRAP, 1f).apply { if (i > 0) leftMargin = ctx.px(5f) })
+            val ch = choice(ctx, if (i == 0) "Today" else wd.format(c.time), c.get(java.util.Calendar.DAY_OF_MONTH).toString(), 11f, 16.5f, Pal.FAINT, Pal.TEXT, 7f)
+            ch.view.contentDescription = if (i == 0) "Today" else java.text.SimpleDateFormat("EEEE d MMMM", java.util.Locale.US).format(c.time); ch.view.setOnClickListener { day = i; custom = true; refresh(true) }
+            days.add(ch); week.addView(ch.view, lp(0, WRAP, 1f).apply { if (i > 0) leftMargin = ctx.px(4f) })
         }
-        // the clock: every number sits in a box of the same height, so the arrows of all three line up
-        val hourT = text(ctx, "", 34f, Pal.TEXT, weight = 600).apply { gravity = Gravity.CENTER }; val minT = text(ctx, "", 34f, Pal.TEXT, weight = 600).apply { gravity = Gravity.CENTER }
-        val ampm = text(ctx, "", 20f, Pal.TEXT, weight = 650, ls = 0.4f).apply { gravity = Gravity.CENTER }
-        val numH = ctx.px(52f)
-        fun arrow(up: Boolean, act: () -> Unit) = roundIcon(ctx, "chev", 44, 20, Pal.MUTED, Color.TRANSPARENT).apply {
+        val hourT = text(ctx, "", 30f, Pal.TEXT, weight = 600).apply { gravity = Gravity.CENTER }; val minT = text(ctx, "", 30f, Pal.TEXT, weight = 600).apply { gravity = Gravity.CENTER }
+        val ampm = text(ctx, "", 18f, Pal.TEXT, weight = 650, ls = 0.4f).apply { gravity = Gravity.CENTER }
+        val numH = ctx.px(46f)
+        fun arrow(up: Boolean, act: () -> Unit) = roundIcon(ctx, "chev", 40, 18, Pal.MUTED, Color.TRANSPARENT).apply {
             if (up) rotation = 180f; contentDescription = if (up) "Later" else "Earlier"
             val h = android.os.Handler(android.os.Looper.getMainLooper()); var rep: Runnable? = null
             setOnTouchListener { v, e -> when (e.actionMasked) {
-                android.view.MotionEvent.ACTION_DOWN -> { v.isPressed = true; act(); rep = object : Runnable { override fun run() { act(); h.postDelayed(this, 90) } }.also { h.postDelayed(it, 420) } }
+                android.view.MotionEvent.ACTION_DOWN -> { v.isPressed = true; act(); rep = object : Runnable { override fun run() { act(); h.postDelayed(this, 110) } }.also { h.postDelayed(it, 420) } }
                 android.view.MotionEvent.ACTION_UP, android.view.MotionEvent.ACTION_CANCEL -> { v.isPressed = false; rep?.let { h.removeCallbacks(it) }; rep = null; if (e.actionMasked == android.view.MotionEvent.ACTION_UP) v.performClick() }
             }; true }
         }
-        fun stepper(big: CssText, w: Float, up: () -> Unit, down: () -> Unit) = LinearLayout(ctx).apply { orientation = LinearLayout.VERTICAL; gravity = Gravity.CENTER_HORIZONTAL
-            addView(arrow(true, up), lp(ctx.px(44f), ctx.px(44f))); addView(big, lp(ctx.px(w), numH)); addView(arrow(false, down), lp(ctx.px(44f), ctx.px(44f))) }
-        val time = LinearLayout(ctx).apply { orientation = LinearLayout.HORIZONTAL; gravity = Gravity.CENTER }
-        time.addView(stepper(hourT, 72f, { h12 = h12 % 12 + 1; if (h12 == 12) pm = !pm; refresh() }, { if (h12 == 12) pm = !pm; h12 = if (h12 == 1) 12 else h12 - 1; refresh() }))
-        time.addView(text(ctx, ":", 34f, Pal.FAINT, weight = 600).apply { gravity = Gravity.CENTER }, lp(WRAP, numH))
-        time.addView(stepper(minT, 72f, { min = (min + 5) % 60; refresh() }, { min = (min + 55) % 60; refresh() }))
-        time.addView(stepper(ampm, 60f, { pm = !pm; refresh() }, { pm = !pm; refresh() }), lp(WRAP, WRAP).apply { leftMargin = ctx.px(8f) })
-        fun setTo(c: java.util.Calendar) { day = dayOf(c).coerceIn(0, 6); pm = c.get(java.util.Calendar.AM_PM) == java.util.Calendar.PM; h12 = c.get(java.util.Calendar.HOUR).let { if (it == 0) 12 else it }; min = c.get(java.util.Calendar.MINUTE) / 5 * 5; refresh() }
-        // quick picks: two lines like the week (what, then the exact time), so nothing is cut off on a narrow phone
-        val tf = java.text.SimpleDateFormat("h:mm a", java.util.Locale.US)
-        val presets = LinearLayout(ctx).apply { orientation = LinearLayout.HORIZONTAL }
-        fun preset(label: String, make: () -> java.util.Calendar) {
-            val c0 = make(); val col = LinearLayout(ctx).apply { orientation = LinearLayout.VERTICAL; gravity = Gravity.CENTER; setPadding(ctx.px(6f), ctx.px(9f), ctx.px(6f), ctx.px(10f)); isClickable = true; background = box(Pal.S1, 14f, ctx, Pal.LINE); pressFx()
-                contentDescription = "$label, ${tf.format(c0.time)}"; setOnClickListener { setTo(make()) } }
-            col.addView(text(ctx, label, 14f, Pal.TEXT, weight = 600).apply { gravity = Gravity.CENTER; maxLines = 1 }, lp(MATCH, WRAP))
-            col.addView(text(ctx, tf.format(c0.time), 12.5f, Pal.FAINT).apply { gravity = Gravity.CENTER; maxLines = 1 }, lp(MATCH, WRAP).apply { topMargin = ctx.px(1f) })
-            presets.addView(col, lp(0, WRAP, 1f).apply { if (presets.childCount > 0) leftMargin = ctx.px(8f) })
-        }
-        preset("In 1 hour") { java.util.Calendar.getInstance().apply { add(java.util.Calendar.MINUTE, 64); set(java.util.Calendar.MINUTE, get(java.util.Calendar.MINUTE) / 5 * 5) } }
-        if (java.util.Calendar.getInstance().get(java.util.Calendar.HOUR_OF_DAY) < 19) preset("Tonight") { java.util.Calendar.getInstance().apply { set(java.util.Calendar.HOUR_OF_DAY, 20); set(java.util.Calendar.MINUTE, 0) } }
-        else preset("In 3 hours") { java.util.Calendar.getInstance().apply { add(java.util.Calendar.MINUTE, 184); set(java.util.Calendar.MINUTE, get(java.util.Calendar.MINUTE) / 5 * 5) } }
-        preset("Tomorrow") { java.util.Calendar.getInstance().apply { add(java.util.Calendar.DAY_OF_YEAR, 1); set(java.util.Calendar.HOUR_OF_DAY, 9); set(java.util.Calendar.MINUTE, 0) } }
-        val summary = text(ctx, "", 15f, Pal.TEXT, weight = 600).apply { gravity = Gravity.CENTER }
+        var dir = true
+        fun stepper(big: TextView, w: Float, up: () -> Unit, down: () -> Unit) = LinearLayout(ctx).apply { orientation = LinearLayout.VERTICAL; gravity = Gravity.CENTER_HORIZONTAL
+            addView(arrow(true) { dir = true; custom = true; up(); refresh(true) }, lp(ctx.px(40f), ctx.px(40f))); addView(big, lp(ctx.px(w), numH)); addView(arrow(false) { dir = false; custom = true; down(); refresh(true) }, lp(ctx.px(40f), ctx.px(40f))) }
+        val clock = LinearLayout(ctx).apply { orientation = LinearLayout.HORIZONTAL; gravity = Gravity.CENTER }
+        clock.addView(stepper(hourT, 64f, { h12 = h12 % 12 + 1; if (h12 == 12) { pm = !pm; if (!pm) day = (day + 1).coerceAtMost(6) } }, { if (h12 == 12) { pm = !pm; if (pm) day = (day - 1).coerceAtLeast(0) }; h12 = if (h12 == 1) 12 else h12 - 1 }))
+        clock.addView(text(ctx, ":", 30f, Pal.FAINT, weight = 600).apply { gravity = Gravity.CENTER }, lp(WRAP, numH))
+        clock.addView(stepper(minT, 64f, { min = (min + 5) % 60 }, { min = (min + 55) % 60 }))
+        clock.addView(stepper(ampm, 56f, { pm = !pm }, { pm = !pm }), lp(WRAP, WRAP).apply { leftMargin = ctx.px(6f) })
+        picker.addView(week, lp(MATCH, WRAP).apply { topMargin = ctx.px(4f) }); picker.addView(clock, lp(MATCH, WRAP).apply { topMargin = ctx.px(6f) })
+        more.setOnClickListener { val open = picker.visibility != View.VISIBLE; moreIco.animate().rotation(if (open) 180f else 0f).setDuration(Motion.MOVE).setInterpolator(Motion.CURVE).start(); moreT.setTextColor(if (open) Pal.TEXT else Pal.MUTED); expand(picker, open) }
         val go = button(ctx, "Schedule", "primary").apply { setPadding(ctx.px(21f), ctx.px(15f), ctx.px(21f), ctx.px(15f)) }
-        refresh = {
-            for ((i, t) in cells.withIndex()) { val on = i == day; t.first.background = if (on) box(Pal.TEXT, 14f, ctx, Color.TRANSPARENT) else box(Pal.S1, 14f, ctx, Pal.LINE); t.second.setTextColor(if (on) Pal.INK else Pal.FAINT); t.third.setTextColor(if (on) Pal.INK else Pal.TEXT); t.first.isSelected = on }
-            hourT.text = h12.toString(); minT.text = min.toString().padStart(2, '0'); ampm.text = if (pm) "PM" else "AM"
-            val t = at(); val ok = t > System.currentTimeMillis() + 30_000
-            summary.text = if (ok) "Sends " + Schedule.label(t) else "Pick a time in the future"; summary.setTextColor(if (ok) Pal.TEXT else Pal.DANGER); go.isEnabled = ok; go.animate().alpha(if (ok) 1f else 0.4f).setDuration(Motion.CHANGE).start()
+        var goOn = true
+        refresh = { animate ->
+            for ((i, c) in quickC.withIndex()) c.set(!custom && i == picked, now = !animate)
+            for ((i, c) in days.withIndex()) c.set(i == day, now = !animate)
+            if (animate) { roll(hourT, h12.toString(), dir); roll(minT, min.toString().padStart(2, '0'), dir); roll(ampm, if (pm) "PM" else "AM", dir) }
+            else { hourT.text = h12.toString(); minT.text = min.toString().padStart(2, '0'); ampm.text = if (pm) "PM" else "AM" }
+            val t = at(); val future = t > System.currentTimeMillis() + 30_000; val ok = future && msg.text.isNotBlank()
+            go.text = if (!future) "Pick a time in the future" else "Schedule · " + Schedule.label(t)
+            if (ok != goOn) { goOn = ok; go.isEnabled = ok; go.animate().alpha(if (ok) 1f else 0.4f).setDuration(Motion.CHANGE).start() }
         }
-        s.add(sectionHead(ctx, "Day"), 4f); s.add(week, -10f); s.add(sectionHead(ctx, "Time"), 4f); s.add(time, -6f, -6f); s.add(presets); s.add(summary, 2f); s.add(go)
-        go.setOnClickListener { val t = at(); if (t > System.currentTimeMillis() + 30_000) { s.close(); done(t) } }
-        refresh(); s.show()
+        msg.addTextChangedListener(object : android.text.TextWatcher { override fun beforeTextChanged(a: CharSequence?, b: Int, c: Int, d: Int) {}; override fun onTextChanged(a: CharSequence?, b: Int, c: Int, d: Int) {}; override fun afterTextChanged(e: android.text.Editable?) { refresh(false) } })
+        s.add(quickRow, 2f); s.add(more, -4f, 0f, 4f); s.add(picker, -12f); s.add(go, 4f)
+        go.setOnClickListener { val t = at(); val m = msg.text.toString().trim(); if (t > System.currentTimeMillis() + 30_000 && m.isNotEmpty()) { s.close(); done(m, t) } }
+        load(quick[0].second()); refresh(false); s.show()
+        if (draft.isEmpty()) msg.post { msg.requestFocus(); (ctx.getSystemService(Context.INPUT_METHOD_SERVICE) as android.view.inputmethod.InputMethodManager).showSoftInput(msg, 0) }
     }
-    /** what is waiting to be sent; each one can be cancelled */
-    fun scheduled(changed: () -> Unit) {
+    fun notifOffer(turnOn: () -> Unit) {
+        val ctx = Host.act; val s = Sheet(380, bottom = true); s.title("Know when Xenon is done")
+        s.add(text(ctx, "A reply finished while you were away. Turn on notifications and you'll get a quiet heads-up next time.", 14.5f, Pal.MUTED, lh = 1.5f))
+        val on = button(ctx, "Turn on", "primary").apply { setPadding(ctx.px(21f), ctx.px(15f), ctx.px(21f), ctx.px(15f)); setOnClickListener { s.close(); turnOn() } }
+        val later = button(ctx, "Not now", "text").apply { setTextColor(Pal.MUTED); setOnClickListener { s.close() } }
+        s.add(on); s.add(later, -8f); s.show()
+    }
+    /** what is waiting to be sent, and the way to write a new one */
+    fun scheduled(newOne: () -> Unit, changed: () -> Unit) {
         val ctx = Host.act; val s = Sheet(380, bottom = true); s.title("Scheduled"); val holder = LinearLayout(ctx).apply { orientation = LinearLayout.VERTICAL }; s.add(holder)
-        fun fill() {
-            holder.removeAllViews(); val l = Schedule.all(); if (l.isEmpty()) { s.close(); return }
-            for (item in l) {
+        val empty = text(ctx, "Nothing scheduled. Write a message now and Xenon sends it at the time you pick.", 14.5f, Pal.MUTED, lh = 1.5f)
+        val add = button(ctx, "New message", "primary").apply { setPadding(ctx.px(21f), ctx.px(15f), ctx.px(21f), ctx.px(15f)); setOnClickListener { s.close(); newOne() } }
+        fun fill(first: Boolean) {
+            holder.removeAllViews(); val l = Schedule.all()
+            if (l.isEmpty()) { holder.addView(empty, lp(MATCH, WRAP)); if (!first) Motion.fadeIn(empty); return }
+            for ((k, item) in l.withIndex()) {
                 val row = LinearLayout(ctx).apply { orientation = LinearLayout.HORIZONTAL; gravity = Gravity.CENTER_VERTICAL; setPadding(ctx.px(14f), ctx.px(10f), ctx.px(6f), ctx.px(10f)); background = box(Pal.S1, 14f, ctx, Pal.LINE) }
                 val col = LinearLayout(ctx).apply { orientation = LinearLayout.VERTICAL }
                 col.addView(text(ctx, Schedule.label(item.at), 14.5f, Pal.TEXT, weight = 600)); col.addView(text(ctx, item.text.replace(Regex("\\s+"), " ").take(100), 14f, Pal.MUTED, lh = 1.4f).apply { maxLines = 2; ellipsize = android.text.TextUtils.TruncateAt.END })
-                row.addView(col, lp(0, WRAP, 1f)); val x = roundIcon(ctx, "trash", 40, 18, Pal.MUTED, Color.TRANSPARENT).apply { contentDescription = "Cancel this message"; setOnClickListener { isEnabled = false; Schedule.remove(ctx, item.n); changed(); Motion.leave(row) { fill() } } }
+                row.addView(col, lp(0, WRAP, 1f)); val x = roundIcon(ctx, "trash", 40, 18, Pal.MUTED, Color.TRANSPARENT).apply { contentDescription = "Cancel this message"; setOnClickListener { isEnabled = false; Schedule.remove(ctx, item.n); changed(); Motion.leave(row) { fill(false) } } }
                 row.addView(x, lp(ctx.px(40f), ctx.px(40f)).apply { leftMargin = ctx.px(6f) }); holder.addView(row, lp(MATCH, WRAP).apply { topMargin = if (holder.childCount == 0) 0 else ctx.px(8f) })
+                if (first) { row.alpha = 0f; row.translationY = ctx.fdp(10f); row.animate().alpha(1f).translationY(0f).setStartDelay(90L + 40L * k).setDuration(Motion.ARRIVE).setInterpolator(Motion.CURVE).start() }
             }
         }
-        fill(); s.show()
+        s.add(add); fill(true); s.show()
     }
 
     // ---------------------------------------------------------------- settings: Notifications and App, added to the Settings page under the profile
-    fun settings(s: Page, version: String, state: () -> JSONObject?, check: () -> Unit, install: () -> Unit, notifOn: Boolean, setNotif: (Boolean) -> Unit): (JSONObject) -> Unit {
+    fun settings(s: Page, version: String, state: () -> JSONObject?, check: () -> Unit, install: () -> Unit, notifOn: () -> Boolean, setNotif: (Boolean) -> Unit): (JSONObject) -> Unit {
         val ctx = Host.act
         val app = LinearLayout(ctx).apply { orientation = LinearLayout.VERTICAL }
         fun head(t: String) = app.addView(sectionHead(ctx, t), lp(MATCH, WRAP).apply { bottomMargin = ctx.px(2f) })
@@ -196,10 +252,12 @@ object Dialogs {
         val nr = LinearLayout(ctx).apply { orientation = LinearLayout.HORIZONTAL; gravity = Gravity.CENTER_VERTICAL; minimumHeight = ctx.px(56f); isClickable = true }
         val nt = LinearLayout(ctx).apply { orientation = LinearLayout.VERTICAL }
         nt.addView(text(ctx, "Reply notifications", 15f, Pal.TEXT)); nt.addView(text(ctx, "Get notified when Xenon is done", 12.5f, Pal.MUTED, lh = 1.4f))
-        val sw = Switch2(ctx); sw.setOn(notifOn, now = true); sw.importantForAccessibility = View.IMPORTANT_FOR_ACCESSIBILITY_NO
+        val sw = Switch2(ctx); sw.setOn(notifOn(), now = true); sw.importantForAccessibility = View.IMPORTANT_FOR_ACCESSIBILITY_NO
         nr.addView(nt, lp(0, WRAP, 1f)); nr.addView(sw, lp(WRAP, WRAP).apply { leftMargin = ctx.px(16f) })
         fun describe() { nr.contentDescription = "Reply notifications, " + if (sw.on) "on" else "off" }; describe()
         nr.setOnClickListener { sw.setOn(!sw.on); setNotif(sw.on); describe() }; note.addView(nr, lp(MATCH, WRAP))
+        val focus = android.view.ViewTreeObserver.OnWindowFocusChangeListener { f -> if (f) { val now = notifOn(); if (now != sw.on) { sw.setOn(now); describe() } } }
+        nr.addOnAttachStateChangeListener(object : View.OnAttachStateChangeListener { override fun onViewAttachedToWindow(v: View) { v.viewTreeObserver.addOnWindowFocusChangeListener(focus) }; override fun onViewDetachedFromWindow(v: View) { v.viewTreeObserver.removeOnWindowFocusChangeListener(focus) } })
         s.add(note, 8f); s.add(app, 8f)
         var cur: JSONObject? = state()
         val paint: (JSONObject?) -> Unit = { st ->

@@ -133,15 +133,22 @@ class MainActivity : Activity(), Platform {
     private fun onGeneratingChanged(on: Boolean) { generating = on; if (on) askNotifPermission(false) else stopReplyService() }
 
     override fun notifyReply(chatId: String, title: String, text: String, inChat: Boolean) {
-        if (!notifOn()) return; if (inForeground && inChat) return; if (!Notifier.canPost(this)) return
+        if (!prefs.getBoolean("notif", true)) return; if (inForeground && inChat) return
+        if (!Notifier.canPost(this)) { if (!inForeground) prefs.edit().putBoolean("notifMissed", true).apply(); return }
         Notifier.replyDone(this, chatId, title.take(80), text.take(300))
     }
     override fun version(): String = try { updater.currentName() } catch (_: Throwable) { "" }
     override fun updateState(): JSONObject? = updState
     override fun checkUpdate() = updater.check()
     override fun installUpdate() = updater.install()
-    override fun notifOn(): Boolean = prefs.getBoolean("notif", true)
-    override fun setNotif(on: Boolean) { prefs.edit().putBoolean("notif", on).apply(); if (on) askNotifPermission(true) }
+    override fun notifOn(): Boolean = prefs.getBoolean("notif", true) && Notifier.canPost(this)
+    override fun setNotif(on: Boolean) {
+        prefs.edit().putBoolean("notif", on).apply()
+        if (!on || Notifier.canPost(this)) return
+        val missing = Build.VERSION.SDK_INT >= 33 && checkSelfPermission(Manifest.permission.POST_NOTIFICATIONS) != PackageManager.PERMISSION_GRANTED
+        if (missing && (!prefs.getBoolean("askedNotif", false) || shouldShowRequestPermissionRationale(Manifest.permission.POST_NOTIFICATIONS))) askNotifPermission(true)
+        else try { startActivity(Intent(android.provider.Settings.ACTION_APP_NOTIFICATION_SETTINGS).putExtra(android.provider.Settings.EXTRA_APP_PACKAGE, packageName)) } catch (_: Exception) { Toaster.show("Turn on notifications for Xenon in your phone's settings") }
+    }
     override fun foreground(): Boolean = inForeground
 
     private fun askNotifPermission(force: Boolean) {
@@ -180,7 +187,13 @@ class MainActivity : Activity(), Platform {
         @Suppress("DEPRECATION") super.onBackPressed()
     }
     override fun onPause() { inForeground = false; main?.onPause(); if (generating) startReplyService(); super.onPause() }
-    override fun onResume() { super.onResume(); if (!::root.isInitialized) return; inForeground = true; stopReplyService(); main?.onResume() }
+    override fun onResume() { super.onResume(); if (!::root.isInitialized) return; inForeground = true; stopReplyService(); main?.onResume(); offerNotif() }
+    private fun offerNotif() {
+        if (!prefs.getBoolean("notifMissed", false)) return
+        prefs.edit().putBoolean("notifMissed", false).apply()
+        if (prefs.getBoolean("notifOffered", false) || Notifier.canPost(this)) return
+        prefs.edit().putBoolean("notifOffered", true).apply(); root.postDelayed({ if (inForeground) Dialogs.notifOffer { setNotif(true) } }, 700)
+    }
 
     companion object { private const val REQ_FILE = 11; private const val REQ_IMG = 12; private const val REQ_NOTIF = 9 }
 }

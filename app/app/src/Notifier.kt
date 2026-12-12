@@ -33,7 +33,9 @@ object Notifier {
     fun canPost(ctx: Context): Boolean {
         val nm = ctx.getSystemService(Context.NOTIFICATION_SERVICE) as NotificationManager
         if (Build.VERSION.SDK_INT >= 33 && ctx.checkSelfPermission(android.Manifest.permission.POST_NOTIFICATIONS) != PackageManager.PERMISSION_GRANTED) return false
-        return nm.areNotificationsEnabled()
+        if (!nm.areNotificationsEnabled()) return false
+        if (Build.VERSION.SDK_INT >= 26) { val ch = nm.getNotificationChannel(CH_REPLY); if (ch != null && ch.importance == NotificationManager.IMPORTANCE_NONE) return false }
+        return true
     }
 
     private fun smallIcon(ctx: Context): Icon? {

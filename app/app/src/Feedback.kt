@@ -25,27 +25,68 @@ object Feedback {
         Prefs.set("rated", marks.entries.joinToString(",") { "${it.key}:${it.value}" })
     }
 
-    /** r = 1 or -1; note is what went wrong (thumbs-down only). chat = the whole conversation as it is on screen. */
-    fun save(title: String, chat: List<Msg>, m: Msg, r: Int, note: String) {
-        val id = m.id ?: return; remember(id, r)
+    /** r = 1 or -1; note is what went wrong (thumbs-down only). chat = the whole conversation as it is on screen. A rating that replaces an earlier one takes the earlier one back first. */
+    fun save(chatId: String?, title: String, chat: List<Msg>, m: Msg, r: Int, note: String) {
+        val id = m.id ?: return; val had = rating(id) != 0; remember(id, r)
         val at = chat.indexOfFirst { it === m }.takeIf { it >= 0 } ?: chat.size - 1
         val msgs = if (r < 0) chat.filter { it.role == "user" || it.role == "assistant" } else chat.subList(Math.max(0, at - 1), at + 1)
         val j = JSONObject().put("rating", if (r > 0) "up" else "down").put("note", note.trim().take(1000)).put("chat", title.take(120))
-            .put("reply_number", msgs.take(msgs.indexOfFirst { it === m } + 1).count { it.role == "assistant" })      // which reply in what is sent (not in the whole chat), so the reader can mark it
+            .put("reply_number", msgs.take(msgs.indexOfFirst { it === m } + 1).count { it.role == "assistant" })
             .put("messages", JSONArray(msgs.map { JSONObject().put("role", it.role).put("text", it.content.take(20000)) }))
-        io.execute { try { queue.appendText(j.toString() + "\n") } catch (_: Throwable) {}; flushNow() }
+            .put("_m", id).put("_c", chatId ?: "")
+        io.execute { if (had) takeBack { mid, _ -> mid == id }; try { queue.appendText(j.toString() + "\n") } catch (_: Throwable) {}; flushNow() }
     }
-    /** a take-back only changes the thumb on this phone; what was already sent stays with the developer */
-    fun clear(m: Msg) { val id = m.id ?: return; remember(id, 0) }
+    /** the same thumb again: the rating is taken back here and on the server */
+    fun clear(m: Msg) { val id = m.id ?: return; remember(id, 0); io.execute { takeBack { mid, _ -> mid == id }; flushNow() } }
+    /** the reply is gone (regenerated): so is its rating */
+    fun forgetMsg(m: Msg) { val id = m.id ?: return; if (marks.containsKey(id)) clear(m) }
+    /** an edit removed every message after `id` in this chat */
+    fun forgetAfter(chatId: String, id: Long) { marks.keys.filter { it > id }.forEach { remember(it, 0) }; io.execute { takeBack { mid, c -> c == chatId && mid > id }; flushNow() } }
+    /** the whole chat was deleted */
+    fun forgetChat(chatId: String) { io.execute { takeBack { _, c -> c == chatId }; flushNow() } }
+
+    private val sent = LinkedHashMap<Long, Pair<String, String>>()
+    private var sentLoaded = false
+    private fun loadSent() {
+        if (sentLoaded) return; sentLoaded = true
+        try { val a = JSONArray(Prefs.str("fbsent") ?: "[]"); for (i in 0 until a.length()) { val o = a.getJSONObject(i); sent[o.getLong("m")] = o.getString("c") to o.getString("n") } } catch (_: Throwable) {}
+    }
+    private fun saveSent() { while (sent.size > 300) sent.remove(sent.keys.first()); Prefs.set("fbsent", JSONArray(sent.map { JSONObject().put("m", it.key).put("c", it.value.first).put("n", it.value.second) }).toString()) }
+    private fun drops(): MutableList<String> = try { val a = JSONArray(Prefs.str("fbdrop") ?: "[]"); MutableList(a.length()) { a.getString(it) } } catch (_: Throwable) { ArrayList() }
+    private fun setDrops(d: List<String>) = Prefs.set("fbdrop", JSONArray(d.takeLast(200)).toString())
+    /** runs on io: a rating not sent yet is dropped from the queue; one already sent is queued for removal on the server */
+    private fun takeBack(match: (Long, String) -> Boolean) {
+        loadSent()
+        try {
+            if (queue.exists()) {
+                val keep = queue.readLines().filter { l -> l.isNotBlank() && !(try { val o = JSONObject(l); o.has("_m") && match(o.getLong("_m"), o.optString("_c")) } catch (_: Throwable) { false }) }
+                if (keep.isEmpty()) queue.delete() else queue.writeText(keep.joinToString("\n", postfix = "\n"))
+            }
+        } catch (_: Throwable) {}
+        val gone = sent.filter { match(it.key, it.value.first) }; if (gone.isEmpty()) return
+        gone.keys.forEach { sent.remove(it) }; saveSent(); setDrops(drops() + gone.values.map { it.second })
+    }
 
     /** sends what is waiting, oldest first; whatever fails stays for next time */
     fun flush() = io.execute { flushNow() }
     private fun flushNow() {
         try {
-            if (!queue.exists() || Session.token().isNullOrEmpty()) return
-            val left = ArrayList<String>()
-            for (line in queue.readLines()) { if (line.isBlank()) continue; if (left.isNotEmpty()) { left.add(line); continue }; try { Api.feedback(line) } catch (e: Throwable) { if (!permanent(e)) left.add(line) } }
-            if (left.isEmpty()) queue.delete() else queue.writeText(left.joinToString("\n", postfix = "\n").takeLast(2_000_000))
+            if (Session.token().isNullOrEmpty()) return
+            loadSent()
+            if (queue.exists()) {
+                val left = ArrayList<String>()
+                for (line in queue.readLines()) {
+                    if (line.isBlank()) continue; if (left.isNotEmpty()) { left.add(line); continue }
+                    try {
+                        val o = JSONObject(line); val mid = if (o.has("_m")) o.getLong("_m") else null; val c = o.optString("_c"); o.remove("_m"); o.remove("_c")
+                        val name = Api.feedback(o.toString())
+                        if (mid != null && name.isNotEmpty()) { sent.remove(mid); sent[mid] = c to name; saveSent() }
+                    } catch (e: Throwable) { if (!permanent(e)) left.add(line) }
+                }
+                if (left.isEmpty()) queue.delete() else queue.writeText(left.joinToString("\n", postfix = "\n").takeLast(2_000_000))
+            }
+            val d = drops()
+            if (d.isNotEmpty()) { try { d.chunked(50).forEach { Api.feedbackRetract(it) }; setDrops(emptyList()) } catch (e: Throwable) { if (e.message?.startsWith("ERR Bad") == true) setDrops(emptyList()) } }
         } catch (_: Throwable) {}
     }
     /** a rating the server refused for being malformed or too big will never be accepted: drop it instead of retrying forever */

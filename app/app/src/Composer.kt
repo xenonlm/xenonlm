@@ -43,6 +43,8 @@ private const val TOOL_STROKE = 2f
 class Composer(ctx: Context) : FrameLayout(ctx) {
     val input = CssEdit(ctx); val send: FrameLayout; val plus: FrameLayout; val talk: FrameLayout
     private val sendIco: Ico; private val plusIco: Ico; private val col = LinearLayout(ctx); private val attach = LinearLayout(ctx); private val editRow = LinearLayout(ctx); private val tools = LinearLayout(ctx)
+    private val tray = LinearLayout(ctx); private var trayAnim: ValueAnimator? = null; private var trayDone: (() -> Unit)? = null
+    val trayOpen get() = trayDone != null
     private val recBar = LinearLayout(ctx); val wave = WaveView(ctx); private val recTime = text(ctx, "0:00", 14f, Pal.MUTED); private val recLabel = text(ctx, "", 14f, Pal.MUTED); private val recDot = Dot(ctx)
     val recDone: FrameLayout; val recCancel: FrameLayout
     var onSend: () -> Unit = {}; var onMic: () -> Unit = {}; var onTalk: () -> Unit = {}; var onStop: () -> Unit = {}; var onTextChanged: () -> Unit = {}; var onEditCancel: () -> Unit = {}; var onChipRemove: () -> Unit = {}
@@ -50,6 +52,7 @@ class Composer(ctx: Context) : FrameLayout(ctx) {
     init {
         setPadding(ctx.px(9f), ctx.px(9f), ctx.px(9f), ctx.px(9f)); paintCard(Pal.LINE_HI)
         col.orientation = LinearLayout.VERTICAL; addView(col, LayoutParams(MATCH, WRAP))
+        tray.orientation = LinearLayout.VERTICAL; tray.visibility = GONE; col.addView(tray, LinearLayout.LayoutParams(MATCH, WRAP))
         editRow.orientation = LinearLayout.HORIZONTAL; editRow.gravity = Gravity.CENTER_VERTICAL; editRow.background = box(Pal.S2, 14f, ctx); editRow.setPadding(ctx.px(12f), ctx.px(7f), ctx.px(8f), ctx.px(7f)); editRow.visibility = GONE
         editRow.addView(Ico(ctx, "edit", 16, 1.8f, Pal.MUTED), LinearLayout.LayoutParams(ctx.px(16f), ctx.px(16f)).apply { rightMargin = ctx.px(8f) })
         editRow.addView(text(ctx, "Editing message", 14f, Pal.MUTED), LinearLayout.LayoutParams(0, WRAP, 1f).apply { rightMargin = ctx.px(8f) })
@@ -87,6 +90,27 @@ class Composer(ctx: Context) : FrameLayout(ctx) {
         tintAnim = ValueAnimator.ofFloat(0f, 1f).apply { duration = Motion.CHANGE; interpolator = Motion.CURVE; addUpdateListener { paintCard(ev.evaluate(it.animatedValue as Float, from, to) as Int) }; start() } }
 
     private fun tool(c: Context, icon: String, label: String): FrameLayout = roundIcon(c, icon, 36, 20, Pal.TEXT, Color.TRANSPARENT, Pal.S1, TOOL_STROKE).apply { contentDescription = label }
+    fun openTray(items: List<MenuItem>, onClose: () -> Unit) {
+        if (trayOpen) return closeTray()
+        trayAnim?.cancel(); tray.removeAllViews(); trayDone = onClose; Back.push(trayBack)
+        for (it in items) tray.addView(menuRow(context, it) { closeTray() }, LinearLayout.LayoutParams(MATCH, WRAP))
+        tray.addView(View(context).apply { setBackgroundColor(Pal.LINE) }, LinearLayout.LayoutParams(MATCH, context.px(1f)).apply { setMargins(context.px(8f), context.px(4f), context.px(8f), context.px(6f)) })
+        tray.measure(MeasureSpec.makeMeasureSpec(Math.max(1, col.width), MeasureSpec.EXACTLY), MeasureSpec.makeMeasureSpec(0, MeasureSpec.UNSPECIFIED))
+        val full = tray.measuredHeight; tray.layoutParams.height = 0; tray.alpha = 0f; tray.visibility = VISIBLE; tray.requestLayout()
+        trayAnim = ValueAnimator.ofFloat(0f, 1f).apply { duration = Motion.MOVE; interpolator = Motion.CURVE
+            addUpdateListener { v -> val f = v.animatedValue as Float; tray.layoutParams.height = (full * f).toInt(); tray.alpha = f; tray.requestLayout() }
+            addListener(object : android.animation.AnimatorListenerAdapter() { override fun onAnimationEnd(x: android.animation.Animator) { if (trayDone != null) { tray.layoutParams.height = WRAP; tray.requestLayout() } } })
+            start() }
+    }
+    private val trayBack: () -> Unit = { closeTray() }
+    fun closeTray() {
+        val done = trayDone ?: return; trayDone = null; Back.remove(trayBack); trayAnim?.cancel(); done()
+        val from = tray.height
+        trayAnim = ValueAnimator.ofFloat(1f, 0f).apply { duration = Motion.CHANGE; interpolator = Motion.CURVE
+            addUpdateListener { v -> val f = v.animatedValue as Float; tray.layoutParams.height = (from * f).toInt(); tray.alpha = f; tray.requestLayout() }
+            addListener(object : android.animation.AnimatorListenerAdapter() { override fun onAnimationEnd(x: android.animation.Animator) { if (trayDone == null) { tray.visibility = GONE; tray.removeAllViews(); tray.layoutParams.height = WRAP } } })
+            start() }
+    }
     /** the "+" button sits one step lighter (S2) while its menu is open */
     fun plusOpen(open: Boolean) { plus.background = box(if (open) Pal.S2 else Pal.S1, 999f, context) }
     /** the send button is also the microphone: with nothing typed or attached it shows a mic and starts dictation, once there is something to send it turns into the arrow */

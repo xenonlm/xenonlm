@@ -84,22 +84,21 @@ class MoreDots(ctx: Context) : View(ctx) {
 }
 
 class Sidebar(ctx: Context, private val act: SideActions) : LinearLayout(ctx) {
-    private companion object { const val LIMIT = 14 }
+    private companion object { const val LIMIT = 8 }
     private val list = ListView(ctx); private val adapter = Adapter(); val avatar = AvatarView(ctx); private val meName = text(ctx, "You", 15f, Pal.MUTED); val dot = View(ctx)
     private var rows: List<Any> = emptyList(); private var renaming: String? = null
     private var reveal = -1; private var expanded = false; private var search: EditText? = null; private var query = ""; private var inside: Set<String> = emptySet(); private var finding: Runnable? = null; private var stop: Runnable? = null
     private val schedRow = LinearLayout(ctx); private val schedN = text(ctx, "", 12.5f, Pal.MUTED, weight = 650)
-    private class Header(val t: String); private class Skel; private class Empty(val t: String = "No chats yet."); private class More(val open: Boolean, val extra: Int)
+    private class Skel; private class Empty(val t: String = "No chats yet."); private class More(val open: Boolean, val extra: Int)
     init {
         orientation = VERTICAL; background = object : android.graphics.drawable.Drawable() { private val p = Paint(); override fun draw(c: Canvas) { val b = bounds; p.color = Pal.RAISE; c.drawRect(b, p); p.color = Pal.LINE; c.drawRect((b.right - ctx.px(1f)).toFloat(), b.top.toFloat(), b.right.toFloat(), b.bottom.toFloat(), p) }; override fun setAlpha(a: Int) {}; override fun setColorFilter(f: android.graphics.ColorFilter?) {}; @Suppress("OVERRIDE_DEPRECATION") override fun getOpacity() = android.graphics.PixelFormat.TRANSLUCENT }; elevation = 0f
-        // no wordmark up here: the list starts with a full-width "New chat" button (42 tall, 1px line, 10 corners), like the website
         val nc = LinearLayout(ctx).apply { orientation = HORIZONTAL; gravity = Gravity.CENTER_VERTICAL; setPadding(ctx.px(14f), 0, ctx.px(14f), 0); isClickable = true; isFocusable = true
-            background = android.graphics.drawable.StateListDrawable().apply { setExitFadeDuration(Motion.CHANGE.toInt()); addState(intArrayOf(android.R.attr.state_pressed), box(Pal.S1, 10f, ctx, Pal.LINE)); addState(intArrayOf(), box(Pal.RAISE, 10f, ctx, Pal.LINE)) } }
+            background = android.graphics.drawable.StateListDrawable().apply { setExitFadeDuration(Motion.CHANGE.toInt()); addState(intArrayOf(android.R.attr.state_pressed), box(Pal.S1, 12f, ctx)); addState(intArrayOf(), null) } }
         nc.addView(Ico(ctx, "compose", 18, 1.8f, Pal.TEXT), LayoutParams(ctx.px(18f), ctx.px(18f)).apply { rightMargin = ctx.px(10f) }); nc.addView(text(ctx, "New chat", 15f, Pal.TEXT, weight = 600))
-        nc.setOnClickListener { act.newChat() }; addView(nc, lp(MATCH, ctx.px(42f)).apply { bottomMargin = ctx.px(6f) })
-        val sb = FrameLayout(ctx); val q = field(ctx, "Search chats", sizeDp = 15f).apply { setPadding(ctx.px(40f), ctx.px(9f), ctx.px(38f), ctx.px(9f)); minHeight = 0; imeOptions = android.view.inputmethod.EditorInfo.IME_ACTION_SEARCH; filters = arrayOf(android.text.InputFilter.LengthFilter(60)) }
+        nc.setOnClickListener { act.newChat() }; addView(nc, lp(MATCH, ctx.px(44f)))
+        val sb = FrameLayout(ctx); val q = field(ctx, "Search chats", sizeDp = 15f).apply { setPadding(ctx.px(42f), ctx.px(10f), ctx.px(38f), ctx.px(10f)); minHeight = 0; imeOptions = android.view.inputmethod.EditorInfo.IME_ACTION_SEARCH; filters = arrayOf(android.text.InputFilter.LengthFilter(60)); background = null; onFocusChangeListener = null; setHintTextColor(Pal.MUTED) }
         val clear = roundIcon(ctx, "x", 32, 16, Pal.MUTED, Color.TRANSPARENT).apply { visibility = GONE; contentDescription = "Clear search" }
-        sb.addView(q, FrameLayout.LayoutParams(MATCH, WRAP)); sb.addView(Ico(ctx, "search", 18, 1.8f, Pal.FAINT), FrameLayout.LayoutParams(ctx.px(18f), ctx.px(18f), Gravity.START or Gravity.CENTER_VERTICAL).apply { leftMargin = ctx.px(13f) })
+        sb.addView(q, FrameLayout.LayoutParams(MATCH, WRAP)); sb.addView(Ico(ctx, "search", 18, 1.8f, Pal.MUTED), FrameLayout.LayoutParams(ctx.px(18f), ctx.px(18f), Gravity.START or Gravity.CENTER_VERTICAL).apply { leftMargin = ctx.px(14f) })
         sb.addView(clear, FrameLayout.LayoutParams(ctx.px(32f), ctx.px(32f), Gravity.END or Gravity.CENTER_VERTICAL).apply { rightMargin = ctx.px(3f) })
         clear.setOnClickListener { q.setText("") }
         q.setOnEditorActionListener { v, _, _ -> (ctx.getSystemService(Context.INPUT_METHOD_SERVICE) as android.view.inputmethod.InputMethodManager).hideSoftInputFromWindow(v.windowToken, 0); q.clearFocus(); true }
@@ -107,15 +106,15 @@ class Sidebar(ctx: Context, private val act: SideActions) : LinearLayout(ctx) {
             override fun beforeTextChanged(s: CharSequence?, a: Int, b: Int, c: Int) {}; override fun onTextChanged(s: CharSequence?, a: Int, b: Int, c: Int) {}
             override fun afterTextChanged(s: android.text.Editable?) { clear.visibility = if (s.isNullOrEmpty()) GONE else VISIBLE; find(s?.toString() ?: "") }
         })
-        search = q; addView(sb, lp(MATCH, WRAP).apply { bottomMargin = ctx.px(2f) })
-        // messages waiting to be sent: a row of its own, only while there are some
-        schedRow.apply { orientation = HORIZONTAL; gravity = Gravity.CENTER_VERTICAL; setPadding(ctx.px(14f), ctx.px(11f), ctx.px(12f), ctx.px(11f)); isClickable = true; pressFx(); visibility = GONE; setOnClickListener { act.scheduled() } }
-        schedRow.addView(Ico(ctx, "calendar", 18, 1.8f, Pal.MUTED), LayoutParams(ctx.px(18f), ctx.px(18f)).apply { rightMargin = ctx.px(10f) })
-        schedRow.addView(text(ctx, "Scheduled", 15f, Pal.TEXT), LayoutParams(0, WRAP, 1f))
+        search = q; addView(sb, lp(MATCH, WRAP))
+        schedRow.apply { orientation = HORIZONTAL; gravity = Gravity.CENTER_VERTICAL; setPadding(ctx.px(14f), 0, ctx.px(12f), 0); minimumHeight = ctx.px(44f); isClickable = true; isFocusable = true; pressFx(); setOnClickListener { act.scheduled() } }
+        schedRow.addView(Ico(ctx, "calendar", 18, 1.8f, Pal.TEXT), LayoutParams(ctx.px(18f), ctx.px(18f)).apply { rightMargin = ctx.px(10f) })
+        schedRow.addView(text(ctx, "Scheduled", 15f, Pal.TEXT, weight = 600), LayoutParams(0, WRAP, 1f))
         schedN.apply { gravity = Gravity.CENTER; minWidth = ctx.px(22f); setPadding(ctx.px(7f), ctx.px(1f), ctx.px(7f), ctx.px(2f)); background = box(Pal.S2, 999f, ctx) }; schedRow.addView(schedN, LayoutParams(WRAP, WRAP))
-        addView(schedRow, lp(MATCH, WRAP).apply { topMargin = ctx.px(4f) })
+        addView(schedRow, lp(MATCH, WRAP))
+        addView(View(ctx).apply { setBackgroundColor(Pal.LINE) }, lp(MATCH, ctx.px(1f)).apply { setMargins(ctx.px(8f), ctx.px(10f), ctx.px(8f), ctx.px(8f)) })
         list.divider = null; list.dividerHeight = 0; list.overScrollMode = View.OVER_SCROLL_NEVER; list.isVerticalScrollBarEnabled = false; list.setSelector(android.R.color.transparent); list.adapter = adapter; list.setPadding(0, 0, 0, 0)
-        addView(list, lp(MATCH, 0, 1f).apply { topMargin = ctx.px(4f) })
+        addView(list, lp(MATCH, 0, 1f))
         val sep = View(ctx).apply { setBackgroundColor(Pal.LINE) }; addView(sep, lp(MATCH, ctx.px(1f)).apply { topMargin = ctx.px(6f) })
         val foot = LinearLayout(ctx).apply { orientation = HORIZONTAL; gravity = Gravity.CENTER_VERTICAL }
         val me = LinearLayout(ctx).apply { orientation = HORIZONTAL; gravity = Gravity.CENTER_VERTICAL; setPadding(ctx.px(8f), ctx.px(8f), ctx.px(8f), ctx.px(8f)); isClickable = true; pressFx(); setOnClickListener { act.profile() } }
@@ -141,14 +140,15 @@ class Sidebar(ctx: Context, private val act: SideActions) : LinearLayout(ctx) {
         finding = Runnable { stop = Bg.run({ Cache.mentions(ids, asked) + (try { Api.searchChats(asked) } catch (_: Throwable) { emptySet() }) }) { r -> if (asked == query) { inside = r.getOrDefault(emptySet()); render() } } }; postDelayed(finding, 250)
     }
     fun render() {
-        val n = Schedule.all().size; val had = schedRow.visibility == VISIBLE
-        schedRow.visibility = if (n > 0) VISIBLE else GONE; schedN.text = n.toString(); schedRow.contentDescription = "Scheduled messages: $n"
-        if (n > 0 && !had && isShown) Motion.arrive(schedRow)
+        val n = Schedule.all().size; val had = schedN.visibility == VISIBLE
+        schedN.visibility = if (n > 0) VISIBLE else GONE; if (schedN.text.toString() != n.toString()) { schedN.text = n.toString(); if (had && n > 0 && isShown) Motion.pop(schedN) }
+        if (n > 0 && !had && isShown) Motion.pop(schedN)
+        schedRow.contentDescription = if (n > 0) "Scheduled messages: $n" else "Scheduled messages: none. Schedule a new one"
         val out = ArrayList<Any>()
         val shown = if (query.isEmpty()) App.chats else App.chats.filter { it.title.lowercase().contains(query) || it.id in inside }
         if (App.chats.isEmpty()) { if (App.chatsLoaded) out.add(Empty()) else repeat(5) { out.add(Skel()) } }
         else if (shown.isEmpty()) out.add(Empty("No chats match"))
-        else { var last: String? = null; val capped = query.isEmpty() && !expanded && shown.size > LIMIT; for (c in (if (capped) shown.take(LIMIT) else shown)) { val g = Fmt.group(c.updatedAt); if (g != last) { out.add(Header(g)); last = g }; out.add(c) }
+        else { val capped = query.isEmpty() && !expanded && shown.size > LIMIT; out.addAll(if (capped) shown.take(LIMIT) else shown)
             if (query.isEmpty() && shown.size > LIMIT) out.add(More(expanded, shown.size - LIMIT)) }
         rows = out; adapter.notifyDataSetChanged()
     }
@@ -162,12 +162,11 @@ class Sidebar(ctx: Context, private val act: SideActions) : LinearLayout(ctx) {
         override fun getItem(i: Int) = rows[i]
         override fun getItemId(i: Int) = i.toLong()
         override fun getViewTypeCount() = 5
-        override fun getItemViewType(i: Int) = when (rows[i]) { is Header -> 0; is Chat -> 1; is Skel -> 2; is More -> 4; else -> 3 }
+        override fun getItemViewType(i: Int) = when (rows[i]) { is Chat -> 1; is Skel -> 2; is More -> 4; else -> 3 }
         override fun isEnabled(i: Int) = false
         override fun getView(i: Int, cv: View?, parent: ViewGroup): View {
             val ctx = parent.context; val r = rows[i]
             return when (r) {
-                is Header -> (cv as? CssText ?: text(ctx, "", 12f, Pal.TEXT, weight = 700, ls = 0.6f).apply { setPadding(ctx.px(14f), ctx.px(20f), ctx.px(10f), ctx.px(6f)) }).also { it.text = r.t.uppercase() }      // brighter than the rows, in capitals, with room above: a clear break between days
                 is Skel -> (cv ?: skel(ctx))
                 is More -> moreRow(ctx, r)
                 is Empty -> (cv as? CssText ?: text(ctx, "", 14f, Pal.FAINT).apply { setPadding(ctx.px(12f), ctx.px(18f), ctx.px(12f), ctx.px(18f)) }).also { it.text = r.t }

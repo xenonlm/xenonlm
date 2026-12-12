@@ -71,7 +71,8 @@ object Api {
     fun checkLink(url: String): Boolean = space("check_link", Session.token(), url, timeoutMs = 25000).getString(0).trim() == "OK"
     fun transcribe(b64: String, mode: String): String = space("transcribe", Session.token(), b64, mode, timeoutMs = 180000).getString(0)
     /** one rating to the private feedback store (the server rebuilds and size-checks it); throws unless it was saved */
-    fun feedback(payload: String) { val r = space("feedback", Session.token(), payload, timeoutMs = 30000).getString(0); if (r != "OK") throw Exception(r) }
+    fun feedback(payload: String): String { val r = space("feedback", Session.token(), payload, timeoutMs = 30000).getString(0); if (r != "OK" && !r.startsWith("OK ")) throw Exception(r); return r.removePrefix("OK").trim() }
+    fun feedbackRetract(names: List<String>) { val r = space("feedback_retract", Session.token(), JSONArray(names).toString(), timeoutMs = 30000).getString(0); if (r != "OK") throw Exception(r) }
     /** ids of the chats with a message that contains the text (the database does the matching, only on your own rows: row-level security). Wildcard characters in what you typed are removed. */
     fun searchChats(q: String): Set<String> {
         val s = q.replace(Regex("[*%_\\\\,()\"]"), " ").trim().take(60); if (s.length < 2) return emptySet()

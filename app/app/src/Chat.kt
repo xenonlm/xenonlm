@@ -84,8 +84,8 @@ class MainView(private val ctx: Context, private val pf: Platform) : Shell(ctx),
         mainLayer.addView(topbar, FrameLayout.LayoutParams(MATCH, ctx.dp(52), Gravity.TOP))
         // banners
         netBanner.orientation = LinearLayout.HORIZONTAL; netBanner.gravity = Gravity.CENTER_VERTICAL; netBanner.background = box(Pal.S1, 999f, ctx, Pal.LINE_HI); netBanner.setPadding(ctx.px(17f), ctx.px(9f), ctx.px(9f), ctx.px(9f)); netBanner.visibility = GONE
-        netBanner.addView(netText); val retry = button(ctx, "Retry", "retry"); retry.setOnClickListener { refreshAll() }; netBanner.addView(retry, LinearLayout.LayoutParams(WRAP, WRAP).apply { leftMargin = ctx.px(10f) })
-        mainLayer.addView(netBanner, FrameLayout.LayoutParams(WRAP, WRAP, Gravity.TOP or Gravity.CENTER_HORIZONTAL))
+        netBanner.addView(netText.apply { maxLines = 2 }, LinearLayout.LayoutParams(0, WRAP, 1f)); val retry = button(ctx, "Retry", "retry"); retry.setOnClickListener { refreshAll() }; netBanner.addView(retry, LinearLayout.LayoutParams(WRAP, WRAP).apply { leftMargin = ctx.px(10f) })
+        mainLayer.addView(netBanner, FrameLayout.LayoutParams(MATCH, WRAP, Gravity.TOP).apply { leftMargin = ctx.px(12f); rightMargin = ctx.px(12f) })
         syncBar.background = box(Pal.MUTED, 0f, ctx); syncBar.visibility = GONE; mainLayer.addView(syncBar, FrameLayout.LayoutParams(MATCH, ctx.dp(2), Gravity.TOP))
         // dock: full banner or composer
         dock.orientation = LinearLayout.VERTICAL; dock.setBackgroundColor(Pal.BG)
@@ -118,7 +118,7 @@ class MainView(private val ctx: Context, private val pf: Platform) : Shell(ctx),
         composer.onMic = { startRec() }; composer.onTalk = { startTalk() }; composer.recDone.setOnClickListener { finishRec(true) }; composer.recCancel.setOnClickListener { finishRec(false) }
         composer.wave.source = { rec?.levels ?: FloatArray(Recorder.BARS) }
         list.onTouchScroll = { App.touch() }
-        list.setOnTouchListener { _, e -> if (e.actionMasked == android.view.MotionEvent.ACTION_DOWN) { hideKeyboard(); App.touch() }; false }
+        list.setOnTouchListener { _, e -> if (e.actionMasked == android.view.MotionEvent.ACTION_DOWN) { hideKeyboard(); composer.closeTray(); App.touch() }; false }
         composer.input.setOnFocusChangeListener { _, f -> if (f) postDelayed({ if (list.pinned) list.smoothScrollBy(Math.max(0, (list.getChildAt(list.childCount - 1)?.bottom ?: 0) - list.height), 260) }, 280) }
     }
 
@@ -132,7 +132,7 @@ class MainView(private val ctx: Context, private val pf: Platform) : Shell(ctx),
         if (!idle && spot != null && App.chats.any { it.id == spot }) openChat(spot) else newChat()
         App.touch(); loadProfile(); loadChats { ok -> netBanner(if (ok) null else offlineMsg()); if (ok && App.chatId != null && App.chats.none { it.id == App.chatId }) newChat() }
     }
-    private fun offlineMsg() = "Can't reach the server right now. Your chats are safe."
+    private fun offlineMsg() = "Can't reach the server. Your chats are safe."
     private fun netBanner(msg: String?) {
         netRetry?.let { removeCallbacks(it) }
         if (msg == null) { netBanner.visibility = GONE; return }
@@ -212,7 +212,7 @@ class MainView(private val ctx: Context, private val pf: Platform) : Shell(ctx),
     override fun deleted(c: Chat) {
         Bg.run({ Api.deleteChat(c.id) }) { r ->
             if (r.isFailure) return@run Toaster.show("Delete failed")
-            App.chats.removeAll { it.id == c.id }; Cache.saveChats(App.chats); Cache.forgetChat(c.id)
+            App.chats.removeAll { it.id == c.id }; Cache.saveChats(App.chats); Cache.forgetChat(c.id); Feedback.forgetChat(c.id)
             if (App.chatId == c.id) newChat() else sidebar.render(); Toaster.show("Chat deleted")
         }
     }
@@ -231,19 +231,16 @@ class MainView(private val ctx: Context, private val pf: Platform) : Shell(ctx),
     private fun plusMenu() {
         val items = ArrayList<MenuItem>()
         if (App.editing == null) items.add(MenuItem("Upload a file", "file") { chooseFile() })
-        if (App.editing == null) items.add(MenuItem("Send later", "clock") { scheduleFlow() })
         if (App.webAvail) items.add(MenuItem("Web search", "globe", kind = "switch", on = App.webOn(), closeOnTap = false) { sw -> Prefs.set("web", sw?.on == true) })
-        if (items.isNotEmpty()) { composer.plusOpen(true); Pop.show(composer, items, above = true, minDp = 250, gapDp = 8f, onClose = { composer.plusOpen(false) }) }        // above the whole box, never over what you are typing
+        if (items.isNotEmpty()) { composer.plusOpen(true); composer.openTray(items) { composer.plusOpen(false) } }
     }
-    // ---- scheduled messages: written now, sent at the chosen time in this chat
-    private fun scheduleFlow() {
-        val text = composer.text().trim(); if (text.isEmpty()) return Toaster.show("Type your message first")
-        if (App.file != null) return Toaster.show("Files can't be scheduled")
-        hideKeyboard()                                                                  // the keyboard would cover the sheet's button
-        Dialogs.schedule(text) { at ->
-            if (!Schedule.add(ctx, App.chatId, text, at)) return@schedule Toaster.show("You can keep 20 scheduled messages")
+    private fun newSchedule() {
+        val cid = App.chatId; val draft = if (App.editing == null && App.file == null) composer.text().trim() else ""
+        val where = App.chat(cid)?.title?.let { "Sends in \u201C" + it.take(40) + "\u201D" } ?: "Starts a new chat"
+        Dialogs.schedule(draft, where) { text, at ->
+            if (!Schedule.add(ctx, cid, text, at)) return@schedule Toaster.show("You can keep 20 scheduled messages")
             sidebar.render()
-            composer.setText(""); Cache.saveDraft(App.chatId, ""); syncSend(); hideKeyboard()
+            if (draft.isNotEmpty() && App.chatId == cid && composer.text().trim() == draft) { composer.setText(""); Cache.saveDraft(cid, ""); syncSend() }
             Toaster.show("Scheduled for " + Schedule.label(at) + if (Notifier.canPost(ctx)) "" else ". Turn on notifications to be reminded if the app is closed")
         }
     }
@@ -392,8 +389,8 @@ class MainView(private val ctx: Context, private val pf: Platform) : Shell(ctx),
         if (m.id == null) return; val now = Feedback.rating(m.id); val title = App.chat(App.chatId)?.title ?: ""
         when {
             now != 0 && (now > 0) == up -> { Feedback.clear(m); refreshList() }                                     // the same thumb again takes it back
-            up -> { Feedback.save(title, App.messages, m, 1, ""); Feedback.justRated = m.id; refreshList() }
-            else -> { hideKeyboard(); Dialogs.dislike { note -> Feedback.save(title, App.messages, m, -1, note); Feedback.justRated = m.id; refreshList(); Toaster.show("Thanks, sent") } }
+            up -> { Feedback.save(App.chatId, title, App.messages, m, 1, ""); Feedback.justRated = m.id; refreshList() }
+            else -> { hideKeyboard(); Dialogs.dislike { note -> Feedback.save(App.chatId, title, App.messages, m, -1, note); Feedback.justRated = m.id; refreshList(); Toaster.show("Thanks, sent") } }
         }
     }
     override fun speaking(m: Msg) = sayMsg === m
@@ -432,7 +429,7 @@ class MainView(private val ctx: Context, private val pf: Platform) : Shell(ctx),
     }
     private fun regenerate0() {
         if (App.busy) return; App.busy = true; syncSend(); dropFailed(); removeSupport()
-        if (App.messages.lastOrNull()?.role == "assistant") App.messages.removeAt(App.messages.size - 1)
+        if (App.messages.lastOrNull()?.role == "assistant") Feedback.forgetMsg(App.messages.removeAt(App.messages.size - 1))
         refreshList(); stream(true, null) { _ -> }
     }
     override fun regenerate() = regenerate0()
@@ -517,7 +514,7 @@ class MainView(private val ctx: Context, private val pf: Platform) : Shell(ctx),
         stream(true, {
             Api.editMessage(m.id!!, content)
             if (i == 0) { val t = Fmt.shortTitle(titleSrc); try { Api.renameChat(cid, t); Bg.ui { App.chat(cid)?.title = t; sidebar.render(); Cache.saveChats(App.chats) } } catch (_: Throwable) {} }
-            Api.deleteAfter(cid, m.id!!); cid
+            Api.deleteAfter(cid, m.id!!); val mid = m.id!!; Bg.ui { Feedback.forgetAfter(cid, mid) }; cid
         }) { _ -> Toaster.show("Edit failed"); openChat(cid) }
     }
 
@@ -540,7 +537,7 @@ class MainView(private val ctx: Context, private val pf: Platform) : Shell(ctx),
     // ================================================================ sidebar: profile + settings
     /** Settings is one full page: the profile (photo, name), Notifications, App, then the account. The profile row and the gear both open it. */
     override fun settings() { close(); openSettings() }
-    override fun scheduled() { close(); Dialogs.scheduled { sidebar.render() } }
+    override fun scheduled() { close(); hideKeyboard(); Dialogs.scheduled({ newSchedule() }) { sidebar.render() } }
     override fun profile() { close(); openSettings() }
     fun onUpdateState(j: JSONObject) { sidebar.dot.visibility = if (j.optString("state") == "available") VISIBLE else GONE; Settings.listener?.invoke(j) }
     private fun openSettings() {
@@ -576,7 +573,7 @@ class MainView(private val ctx: Context, private val pf: Platform) : Shell(ctx),
         list.addView(item("link", "Privacy policy", Pal.MUTED) { pf.openUrl("${Cfg.SITE}/#privacy") }, bleed())
         list.addView(item("out", "Sign out", Pal.MUTED) { s.close { signOut() } }, bleed())
         list.addView(item("trash", "Delete account", Pal.DANGER) { s.close { deleteAccount() } }, bleed())
-        Dialogs.settings(s, pf.version(), { pf.updateState() }, { pf.checkUpdate() }, { pf.installUpdate() }, pf.notifOn(), { on -> pf.setNotif(on) })
+        Dialogs.settings(s, pf.version(), { pf.updateState() }, { pf.checkUpdate() }, { pf.installUpdate() }, { pf.notifOn() }, { on -> pf.setNotif(on) })
         s.add(list, 12f)
         s.onClose = { Settings.listener = null }; s.show()
     }

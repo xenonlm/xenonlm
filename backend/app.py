@@ -955,6 +955,15 @@ def _fb_ready() -> bool:
     except Exception as e: print("feedback bucket error:", repr(e)[:160], flush=True)
     return FB_READY["ok"]
 def _fb_clip(v, n): return v[:n] if isinstance(v, str) else ""
+def _fb_own(uid: str) -> str:
+    return hmac.new(SECRET.encode(), b"feedback-owner:" + uid.encode(), hashlib.sha256).hexdigest()
+def _fb_remove(names) -> bool:
+    try:
+        r = http.request("DELETE", f"{SUPABASE_URL}/storage/v1/object/{FB_BUCKET}", headers=_admin_headers(), json={"prefixes": list(names)})
+        if r.status_code == 200: return True
+        print("feedback delete:", r.status_code, r.text[:160], flush=True); return False
+    except Exception as e:
+        print("feedback delete error:", repr(e)[:160], flush=True); return False
 @app.api(name="feedback", concurrency_limit=4, time_limit=30)
 def feedback(access_token: str, payload: str) -> str:
     """one rating -> 'OK' or 'ERR message'. The payload is checked field by field and rebuilt, never stored as sent."""
@@ -973,14 +982,14 @@ def feedback(access_token: str, payload: str) -> str:
             if isinstance(m, dict) and m.get("role") in ("user", "assistant"): msgs.append({"role": m["role"], "text": _fb_clip(m.get("text"), 20000)})
         n = j.get("reply_number"); n = n if isinstance(n, int) and 0 <= n < 100000 else 0
         entry = {"time": datetime.datetime.now(datetime.timezone.utc).strftime("%Y-%m-%d %H:%M UTC"), "from": hashlib.sha256(uid.encode()).hexdigest()[:8], "rating": rating,
-                 "note": _fb_clip(j.get("note"), 1000), "chat": _fb_clip(j.get("chat"), 120), "reply_number": n, "messages": msgs}
+                 "note": _fb_clip(j.get("note"), 1000), "chat": _fb_clip(j.get("chat"), 120), "reply_number": n, "messages": msgs, "own": _fb_own(uid)}
         body = json.dumps(entry, ensure_ascii=False).encode()
         if len(body) > 500_000: return "ERR Too big."
         if not _fb_ready(): return "ERR Not ready."
         name = f"{int(now * 1000):013d}-{secrets.token_hex(3)}.json"
         r = http.post(f"{SUPABASE_URL}/storage/v1/object/{FB_BUCKET}/{name}", content=body, headers={**_admin_headers(), "Content-Type": "application/json"})
         if r.status_code not in (200, 201): print("feedback save:", r.status_code, r.text[:160], flush=True); return "ERR Couldn't save."
-        q.append(now); return "OK"
+        q.append(now); return "OK " + name
     except Exception as e:
         print("feedback error:", repr(e)[:160], flush=True); return "ERR Couldn't save."
 
@@ -1007,7 +1016,7 @@ def feedback_list(key: str, before: str = "") -> str:
         def one(n):
             g = http.get(f"{SUPABASE_URL}/storage/v1/object/{FB_BUCKET}/{n}", headers=_admin_headers())
             d = g.json() if g.status_code == 200 else {"rating": "?", "note": "(couldn't read)", "messages": []}
-            d["id"] = n; return d
+            d.pop("own", None); d["id"] = n; return d
         items = list(POOL.map(one, page))
         return json.dumps({"items": items, "next": page[-1] if len(names) > 30 else ""})
     except Exception as e:
@@ -1017,10 +1026,32 @@ def feedback_delete(key: str, name: str) -> str:
     bad = _fb_owner(key)
     if bad: return "ERR " + bad
     if not isinstance(name, str) or not FB_NAME.match(name): return "ERR Bad name."
-    try:
-        r = http.request("DELETE", f"{SUPABASE_URL}/storage/v1/object/{FB_BUCKET}/{name}", headers=_admin_headers())
-        return "OK" if r.status_code in (200, 204) else "ERR Couldn't delete."
-    except Exception: return "ERR Couldn't delete."
+    return "OK" if _fb_remove([name]) else "ERR Couldn't delete."
+
+FB_TAKE_HITS = collections.defaultdict(collections.deque)
+@app.api(name="feedback_retract", concurrency_limit=4, time_limit=30)
+def feedback_retract(access_token: str, names: str) -> str:
+    try: uid = user_from_token(access_token)
+    except PermissionError: return "ERR Please sign in again."
+    try: want = json.loads(names) if isinstance(names, str) and len(names) <= 4000 else None
+    except ValueError: want = None
+    if not isinstance(want, list) or not want or len(want) > 50 or not all(isinstance(n, str) and FB_NAME.match(n) for n in want): return "ERR Bad names."
+    now = time.time(); q = FB_TAKE_HITS[uid]
+    if len(FB_TAKE_HITS) > 2000: _sweep(FB_TAKE_HITS, now, 3600)
+    while q and now - q[0] > 3600: q.popleft()
+    if len(q) >= 60: return "ERR Too many changes this hour."
+    q.append(now); own = _fb_own(uid)
+    def mine(n):
+        try:
+            g = http.get(f"{SUPABASE_URL}/storage/v1/object/{FB_BUCKET}/{n}", headers=_admin_headers())
+            if g.status_code in (400, 404): return "gone"
+            return "mine" if g.status_code == 200 and hmac.compare_digest(str(g.json().get("own", "")), own) else "no"
+        except Exception: return "err"
+    found = list(POOL.map(mine, list(dict.fromkeys(want))))
+    if "err" in found: return "ERR Try again."
+    drop = [n for n, f in zip(dict.fromkeys(want), found) if f == "mine"]
+    if drop and not _fb_remove(drop): return "ERR Try again."
+    return "OK"
 
 # ---------------------------------------------------------------- delete account (needs the password; removes the login, profile, chats, messages and every picture file)
 DEL_HITS = collections.defaultdict(collections.deque)
