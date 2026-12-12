@@ -30,12 +30,12 @@ class Orb(ctx: Context) : View(ctx) {
 
 /** Live talk: it listens, notices by itself when you stop, turns that into text and asks Xenon in the open chat (so the talk is saved like any chat).
  *  His answer is spoken while he is still writing it: the first words play as soon as the first sentence exists. Then it listens again.
- *  Tap the circle to interrupt him. Mute stops listening until you tap it again. */
-class Talk(private val ctx: Context, private val ask: (String, (String) -> Unit, (String?) -> Unit) -> Unit, private val onEnd: () -> Unit) {
+ *  Speak (or tap the circle) to interrupt him. Mute stops listening until you tap it again. */
+class Talk(private val ctx: Context, private val ask: (String, (String) -> Unit, (String?) -> Unit) -> Unit, private val halt: () -> Unit, private val onEnd: () -> Unit) {
     private val page = Page("Live talk", scroll = false)
     private val orb = Orb(ctx)
     private val state = text(ctx, "", 12.5f, Pal.FAINT, weight = 650, ls = 0.6f).apply { gravity = Gravity.CENTER }
-    private val caption = text(ctx, "", 18f, Pal.TEXT, lh = 1.45f).apply { gravity = Gravity.CENTER; maxLines = 5; ellipsize = TextUtils.TruncateAt.START }
+    private val caption = text(ctx, "", 18f, Pal.TEXT, lh = 1.45f).apply { gravity = Gravity.CENTER_HORIZONTAL; minLines = 5; maxLines = 5; ellipsize = TextUtils.TruncateAt.START }     // always five lines tall, so a new status never moves the circle
     private val muteBtn = roundIcon(ctx, "mic", 56, 24, Pal.TEXT, android.graphics.Color.TRANSPARENT, Pal.S1, 2f)
     private val muteLabel = text(ctx, "Mute", 12.5f, Pal.MUTED).apply { gravity = Gravity.CENTER }
     private var ear: VoiceGate? = null; private var voice: Speaker? = null; private var wait: ValueAnimator? = null
@@ -54,7 +54,7 @@ class Talk(private val ctx: Context, private val ask: (String, (String) -> Unit,
         muteBtn.contentDescription = "Mute"; muteBtn.setOnClickListener { toggleMute() }
         bar.addView(control(muteBtn, muteLabel), lp(ctx.px(96f), WRAP)); bar.addView(control(endBtn, text(ctx, "End", 12.5f, Pal.MUTED)), lp(ctx.px(96f), WRAP).apply { leftMargin = ctx.px(40f) })
         box.addView(bar, FrameLayout.LayoutParams(MATCH, WRAP, Gravity.BOTTOM).apply { bottomMargin = ctx.px(28f) })
-        orb.isClickable = true; orb.setOnClickListener { if (voice != null) listen() }       // interrupt him
+        orb.isClickable = true; orb.setOnClickListener { if (voice != null) listen() }       // interrupt him (listen() ends his speech and his writing)
         page.fill(box); page.onClose = { shutDown() }; page.show()
         listen()
     }
@@ -72,14 +72,14 @@ class Talk(private val ctx: Context, private val ask: (String, (String) -> Unit,
         ear = g
     }
     private fun heard(wav: ByteArray) {
-        if (closed) return; ear = null; val my = ++turn; show("Answering", ""); waiting(true)
+        if (closed) return; ear = null; val my = ++turn; show("Transcribing", ""); waiting(true)
         Bg.run({ val j = JSONObject(Api.transcribe(Base64.encodeToString(wav, Base64.NO_WRAP), "dictation")); if (j.has("error")) throw Exception(j.getString("error")); j.optString("text").trim() }) { r ->
             if (my != turn || closed) return@run
             r.onFailure { listen(Fmt.friendly(it)) }.onSuccess { t ->
                 if (t.isEmpty()) return@onSuccess listen("Didn't catch that. Say it again?")
                 show("Answering", "“$t”")
                 val sp = Speaker(ctx); voice = sp
-                sp.onStart = { if (my == turn) { waiting(false); show("Speaking", "", his = true) } }
+                sp.onStart = { if (my == turn) { waiting(false); show("Speaking", "", his = true); if (!muted) bargeIn(sp) } }
                 sp.onPart = { w -> if (my == turn) show("Speaking", w, his = true) }
                 sp.onLevel = { lv -> if (my == turn) orb.level(lv) }
                 sp.onEnd = { e -> if (voice === sp) { voice = null; if (my == turn) listen(e ?: "") } }
@@ -87,10 +87,18 @@ class Talk(private val ctx: Context, private val ask: (String, (String) -> Unit,
             }
         }
     }
+    /** listens while he speaks: your voice (clearly louder than the room, for about 0.3 s) cuts him off and becomes your next turn */
+    private fun bargeIn(sp: Speaker) {
+        ear?.stop(); lateinit var g: VoiceGate
+        g = VoiceGate({}, { wav -> Bg.ui { if (ear === g && !closed) { ear = null; heard(wav) } } }, { Bg.ui { if (ear === g && !closed && voice === sp) cut() } }, strict = true)
+        if (g.start()) ear = g
+    }
+    private fun cut() { val sp = voice; voice = null; turn++; sp?.stop(); halt(); waiting(false); orb.level(0f); show("Listening", "") }
     private fun toggleMute() {
-        muted = !muted; (muteBtn.tag as Ico).setIcon(if (muted) "mic-off" else "mic"); muteLabel.text = if (muted) "Unmute" else "Mute"; muteBtn.contentDescription = muteLabel.text
+        muted = !muted; if (muted && voice != null) { ear?.stop(); ear = null }                  // muted: he is not interrupted by anything you say
+        (muteBtn.tag as Ico).setIcon(if (muted) "mic-off" else "mic"); muteLabel.text = if (muted) "Unmute" else "Mute"; muteBtn.contentDescription = muteLabel.text
         if (voice == null) listen()                                                         // while he speaks it only changes what happens after
     }
-    private fun quiet() { ear?.stop(); ear = null; voice?.let { voice = null; it.stop() } }
+    private fun quiet() { ear?.stop(); ear = null; voice?.let { voice = null; it.stop(); halt() } }
     private fun shutDown() { closed = true; turn++; quiet(); waiting(false); onEnd() }
 }

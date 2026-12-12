@@ -754,11 +754,29 @@ def _tts_load():
     except Exception as e:
         TTS["err"] = repr(e)[:200]; print("text-to-speech unavailable:", TTS["err"], flush=True)
 threading.Thread(target=_tts_load, daemon=True).start()
+TTS_CACHE = collections.OrderedDict(); TTS_CACHE_BYTES = [0]; TTS_CACHE_MAX = 20_000_000; TTS_CACHE_LOCK = threading.Lock()     # the most recent ~20 MB of spoken sentences
 _SPEAK_DROP = re.compile(r"```[\s\S]*?(```|$)|<think>[\s\S]*?(</think>|$)|https?://\S+|[*_#>`~|\[\]]|[\U0001F000-\U0001FAFF☀-➿]")
 def _speakable(t: str) -> str:
     """what a person would read aloud: no code, links, markdown marks or emoji"""
     t = re.sub(r"\]\([^)\s]*\)", "]", t or ""); t = _SPEAK_DROP.sub(" ", t)
     return re.sub(r"\s+", " ", t).strip()[:500]
+
+WARM = {"t": 0.0}
+@app.api(name="warm", concurrency_limit=2, time_limit=20)
+def warm(access_token: str) -> str:
+    """the app calls this when you open the microphone or Live talk: one second of silence through the speech model, so its weights are in memory and the CPU is awake. At most once a minute; never waits behind a real request."""
+    try: user_from_token(access_token)
+    except PermissionError: return "ERR"
+    now = time.time()
+    if now - WARM["t"] < 60 or STT["model"] is None: return "OK"
+    WARM["t"] = now
+    if STT_LOCK.acquire(blocking=False):
+        try:
+            import numpy as np
+            list(STT["model"].transcribe(np.zeros(16000, dtype=np.float32), language="en", beam_size=1, vad_filter=False)[0])
+        except Exception: pass
+        finally: STT_LOCK.release()
+    return "OK"
 
 @app.api(name="speak", concurrency_limit=2, time_limit=60)
 def speak(access_token: str, text: str) -> str:
@@ -775,13 +793,21 @@ def speak(access_token: str, text: str) -> str:
     q.append(now)
     t = _speakable(text if isinstance(text, str) else "")
     if not re.search(r"[A-Za-z0-9]", t): return json.dumps({"audio": ""})
+    key = (TTS_VOICE, t)
+    with TTS_CACHE_LOCK:
+        hit = TTS_CACHE.get(key)
+        if hit is not None: TTS_CACHE.move_to_end(key); return hit                    # a sentence heard before ("Okay.", "Sure.") costs no CPU
     try:
         import soundfile as sf
         with TTS_LOCK:
             t0 = time.perf_counter(); samples, sr = TTS["model"].create(t, voice=TTS_VOICE, speed=1.0, lang="en-us")
         out = io.BytesIO(); sf.write(out, samples, sr, format="OGG", subtype="OPUS")
         print(f"tts: {len(samples) / sr:.1f}s of speech in {time.perf_counter() - t0:.1f}s", flush=True)
-        return json.dumps({"audio": base64.b64encode(out.getvalue()).decode()})
+        res = json.dumps({"audio": base64.b64encode(out.getvalue()).decode()})
+        with TTS_CACHE_LOCK:                                                           # keyed by the spoken text only, never by user: nothing personal is stored
+            TTS_CACHE[key] = res; TTS_CACHE_BYTES[0] += len(res)
+            while TTS_CACHE_BYTES[0] > TTS_CACHE_MAX and TTS_CACHE: TTS_CACHE_BYTES[0] -= len(TTS_CACHE.popitem(last=False)[1])
+        return res
     except Exception as e:
         print("tts error:", repr(e)[:200], flush=True)
         return json.dumps({"error": "Couldn't say that."})

@@ -86,7 +86,8 @@ class MoreDots(ctx: Context) : View(ctx) {
 class Sidebar(ctx: Context, private val act: SideActions) : LinearLayout(ctx) {
     private val list = ListView(ctx); private val adapter = Adapter(); val avatar = AvatarView(ctx); private val meName = text(ctx, "You", 15f, Pal.MUTED); val dot = View(ctx)
     private var rows: List<Any> = emptyList(); private var renaming: String? = null
-    private class Header(val t: String); private class Skel; private class Empty
+    private var search: EditText? = null; private var query = ""; private var inside: Set<String> = emptySet(); private var finding: Runnable? = null; private var stop: Runnable? = null
+    private class Header(val t: String); private class Skel; private class Empty(val t: String = "No chats yet.")
     init {
         orientation = VERTICAL; background = object : android.graphics.drawable.Drawable() { private val p = Paint(); override fun draw(c: Canvas) { val b = bounds; p.color = Pal.RAISE; c.drawRect(b, p); p.color = Pal.LINE; c.drawRect((b.right - ctx.px(1f)).toFloat(), b.top.toFloat(), b.right.toFloat(), b.bottom.toFloat(), p) }; override fun setAlpha(a: Int) {}; override fun setColorFilter(f: android.graphics.ColorFilter?) {}; @Suppress("OVERRIDE_DEPRECATION") override fun getOpacity() = android.graphics.PixelFormat.TRANSLUCENT }; elevation = 0f
         // no wordmark up here: the list starts with a full-width "New chat" button (42 tall, 1px line, 10 corners), like the website
@@ -94,6 +95,17 @@ class Sidebar(ctx: Context, private val act: SideActions) : LinearLayout(ctx) {
             background = android.graphics.drawable.StateListDrawable().apply { setExitFadeDuration(Motion.CHANGE.toInt()); addState(intArrayOf(android.R.attr.state_pressed), box(Pal.S1, 10f, ctx, Pal.LINE)); addState(intArrayOf(), box(Pal.BG, 10f, ctx, Pal.LINE)) } }
         nc.addView(Ico(ctx, "compose", 18, 1.8f, Pal.TEXT), LayoutParams(ctx.px(18f), ctx.px(18f)).apply { rightMargin = ctx.px(10f) }); nc.addView(text(ctx, "New chat", 15f, Pal.TEXT, weight = 600))
         nc.setOnClickListener { act.newChat() }; addView(nc, lp(MATCH, ctx.px(42f)).apply { bottomMargin = ctx.px(6f) })
+        val sb = FrameLayout(ctx); val q = field(ctx, "Search chats", sizeDp = 15f).apply { setPadding(ctx.px(40f), ctx.px(9f), ctx.px(38f), ctx.px(9f)); minHeight = 0; imeOptions = android.view.inputmethod.EditorInfo.IME_ACTION_SEARCH; filters = arrayOf(android.text.InputFilter.LengthFilter(60)) }
+        val clear = roundIcon(ctx, "x", 32, 16, Pal.MUTED, Color.TRANSPARENT).apply { visibility = GONE; contentDescription = "Clear search" }
+        sb.addView(q, FrameLayout.LayoutParams(MATCH, WRAP)); sb.addView(Ico(ctx, "search", 18, 1.8f, Pal.FAINT), FrameLayout.LayoutParams(ctx.px(18f), ctx.px(18f), Gravity.START or Gravity.CENTER_VERTICAL).apply { leftMargin = ctx.px(13f) })
+        sb.addView(clear, FrameLayout.LayoutParams(ctx.px(32f), ctx.px(32f), Gravity.END or Gravity.CENTER_VERTICAL).apply { rightMargin = ctx.px(3f) })
+        clear.setOnClickListener { q.setText("") }
+        q.setOnEditorActionListener { v, _, _ -> (ctx.getSystemService(Context.INPUT_METHOD_SERVICE) as android.view.inputmethod.InputMethodManager).hideSoftInputFromWindow(v.windowToken, 0); q.clearFocus(); true }
+        q.addTextChangedListener(object : android.text.TextWatcher {
+            override fun beforeTextChanged(s: CharSequence?, a: Int, b: Int, c: Int) {}; override fun onTextChanged(s: CharSequence?, a: Int, b: Int, c: Int) {}
+            override fun afterTextChanged(s: android.text.Editable?) { clear.visibility = if (s.isNullOrEmpty()) GONE else VISIBLE; find(s?.toString() ?: "") }
+        })
+        search = q; addView(sb, lp(MATCH, WRAP).apply { bottomMargin = ctx.px(2f) })
         list.divider = null; list.dividerHeight = 0; list.overScrollMode = View.OVER_SCROLL_NEVER; list.isVerticalScrollBarEnabled = false; list.setSelector(android.R.color.transparent); list.adapter = adapter; list.setPadding(0, 0, 0, 0)
         addView(list, lp(MATCH, 0, 1f).apply { topMargin = ctx.px(4f) })
         val sep = View(ctx).apply { setBackgroundColor(Pal.LINE) }; addView(sep, lp(MATCH, ctx.px(1f)).apply { topMargin = ctx.px(6f) })
@@ -113,10 +125,19 @@ class Sidebar(ctx: Context, private val act: SideActions) : LinearLayout(ctx) {
     }
     private val ctx0 get() = context
     fun setProfile(name: String, bmp: Bitmap?) { meName.text = name; avatar.set(bmp, name) }
+    /** titles match at once; what was said inside chats is looked up in the phone's cache a moment after you stop typing */
+    private fun find(t: String) {
+        query = t.trim().lowercase(); finding?.let { removeCallbacks(it) }; stop?.run(); inside = emptySet(); render()
+        if (query.length < 2) return
+        val ids = App.chats.map { it.id }; val asked = query
+        finding = Runnable { stop = Bg.run({ Cache.mentions(ids, asked) }) { r -> if (asked == query) { inside = r.getOrDefault(emptySet()); render() } } }; postDelayed(finding, 250)
+    }
     fun render() {
         val out = ArrayList<Any>()
+        val shown = if (query.isEmpty()) App.chats else App.chats.filter { it.title.lowercase().contains(query) || it.id in inside }
         if (App.chats.isEmpty()) { if (App.chatsLoaded) out.add(Empty()) else repeat(5) { out.add(Skel()) } }
-        else { var last: String? = null; for (c in App.chats) { val g = Fmt.group(c.updatedAt); if (g != last) { out.add(Header(g)); last = g }; out.add(c) } }
+        else if (shown.isEmpty()) out.add(Empty("No chats match"))
+        else { var last: String? = null; for (c in shown) { val g = Fmt.group(c.updatedAt); if (g != last) { out.add(Header(g)); last = g }; out.add(c) } }
         rows = out; adapter.notifyDataSetChanged()
     }
     private fun rowMenu(c: Chat, anchor: View) {
@@ -136,7 +157,7 @@ class Sidebar(ctx: Context, private val act: SideActions) : LinearLayout(ctx) {
             return when (r) {
                 is Header -> (cv as? CssText ?: text(ctx, "", 12f, Pal.TEXT, weight = 700, ls = 0.6f).apply { setPadding(ctx.px(14f), ctx.px(20f), ctx.px(10f), ctx.px(6f)) }).also { it.text = r.t.uppercase() }      // brighter than the rows, in capitals, with room above: a clear break between days
                 is Skel -> (cv ?: skel(ctx))
-                is Empty -> (cv as? CssText ?: text(ctx, "No chats yet.", 14f, Pal.FAINT).apply { setPadding(ctx.px(12f), ctx.px(18f), ctx.px(12f), ctx.px(18f)) })
+                is Empty -> (cv as? CssText ?: text(ctx, "", 14f, Pal.FAINT).apply { setPadding(ctx.px(12f), ctx.px(18f), ctx.px(12f), ctx.px(18f)) }).also { it.text = r.t }
                 else -> chatRow(ctx, r as Chat)
             }
         }

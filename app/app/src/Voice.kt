@@ -109,13 +109,15 @@ class Recorder {
  *  starts a turn when the voice is 10 dB over that for about 0.1 s, and ends it by itself once the voice falls back for 0.65 s:
  *  "back" means under a line a third of the way from the room to how loud you were speaking, so a loud room or a soft voice both work.
  *  The turn comes back as a WAV with 0.3 s from just before the first word. Level (0..1) is for the circle. Callbacks come on the audio thread. */
-class VoiceGate(private val onLevel: (Float) -> Unit, private val onUtterance: (ByteArray) -> Unit) {
+class VoiceGate(private val onLevel: (Float) -> Unit, private val onUtterance: (ByteArray) -> Unit, private val onVoice: () -> Unit = {}, private val strict: Boolean = false) {
     @Volatile private var running = false
     @Suppress("MissingPermission")
     fun start(): Boolean {
         val rate = Recorder.RATE; val min = AudioRecord.getMinBufferSize(rate, AudioFormat.CHANNEL_IN_MONO, AudioFormat.ENCODING_PCM_16BIT)
-        val r = try { AudioRecord(MediaRecorder.AudioSource.VOICE_RECOGNITION, rate, AudioFormat.CHANNEL_IN_MONO, AudioFormat.ENCODING_PCM_16BIT, Math.max(min, 8192)) } catch (_: Throwable) { return false }
+        // strict = listening while he speaks: the echo-cancelling source, and a louder, longer voice is needed before he is cut off
+        val r = try { AudioRecord(if (strict) MediaRecorder.AudioSource.VOICE_COMMUNICATION else MediaRecorder.AudioSource.VOICE_RECOGNITION, rate, AudioFormat.CHANNEL_IN_MONO, AudioFormat.ENCODING_PCM_16BIT, Math.max(min, 8192)) } catch (_: Throwable) { return false }
         if (r.state != AudioRecord.STATE_INITIALIZED) { r.release(); return false }
+        val margin = if (strict) 18f else 10f; val need = if (strict) 9 else 3
         running = true; try { r.startRecording() } catch (_: Throwable) { r.release(); running = false; return false }
         Thread {
             val buf = ShortArray(512); val pre = ArrayDeque<ByteArray>(); val out = ByteArrayOutputStream()
@@ -133,9 +135,9 @@ class VoiceGate(private val onLevel: (Float) -> Unit, private val onUtterance: (
                     if (frame % 4 == 0) { val k = Math.min(hn, 94); System.arraycopy(hist, 0, sorted, 0, k); java.util.Arrays.sort(sorted, 0, k); room = sorted[(k * 0.2f).toInt()].coerceIn(-90f, -25f) }
                     val t = ((sm - room - 4f) / 26f).coerceIn(0f, 1f); shown += (t - shown) * (if (t > shown) 0.5f else 0.15f); if (frame++ % 2 == 0) onLevel(shown)
                     if (!talking) {
-                        pre.addLast(bytes); if (pre.size > 10) pre.removeFirst()
-                        loud = if (sm > room + 10f && sm > -55f && hn > 8) loud + 1 else 0
-                        if (loud >= 3) { talking = true; quiet = 0; voiced = 0; speech = sm; out.reset(); for (p in pre) out.write(p); pre.clear() }
+                        pre.addLast(bytes); if (pre.size > (if (strict) 16 else 10)) pre.removeFirst()
+                        loud = if (sm > room + margin && sm > (if (strict) -45f else -55f) && hn > 8) loud + 1 else 0
+                        if (loud >= need) { talking = true; quiet = 0; voiced = 0; speech = sm; out.reset(); for (p in pre) out.write(p); pre.clear(); onVoice() }
                     } else {
                         out.write(bytes); voiced++
                         if (sm > room + 10f) speech = speech * 0.9f + sm * 0.1f

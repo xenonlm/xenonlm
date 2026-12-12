@@ -32,6 +32,12 @@ object Cache {
     fun saveChats(l: List<Chat>) { write("chats.json", JSONArray(l.map { jsonOf("id" to it.id, "title" to it.title, "status" to it.status, "updated_at" to it.updatedAt, "ct" to it.contextTokens) }).toString()) }
     fun messages(id: String): List<Msg>? = read("m-$id.json")?.let { s -> try { JSONArray(s).objects().map { Msg(it.optLong("id"), it.getString("role"), it.optString("content"), if (it.isNull("tk")) null else it.optInt("tk"), if (it.isNull("tps")) null else it.optDouble("tps"), it.optJSONObject("search"), if (it.isNull("ts")) null else it.optDouble("ts")) } } catch (_: Throwable) { null } }
     fun saveMessages(id: String, l: List<Msg>) { val snap = l.filter { it.id != null }.takeLast(200).map { it.copy() }; val file = f("m-$id.json"); io.execute { try { file.writeText(JSONArray(snap.map { jsonOf("id" to it.id, "role" to it.role, "content" to it.content, "tk" to it.tokens, "tps" to it.tps, "search" to it.search, "ts" to it.thinkSecs) }).toString()) } catch (_: Throwable) {} } }
+    /** ids of the cached chats whose messages contain the text (case-insensitive; the 60 newest chats at most, one file read at a time) */
+    fun mentions(ids: List<String>, q: String): Set<String> {
+        val out = HashSet<String>(); val n = q.trim().lowercase(); if (n.length < 2) return out
+        for (id in ids.take(60)) { val s = read("m-$id.json") ?: continue; if (s.lowercase().contains(n)) out.add(id) }
+        return out
+    }
     fun forgetChat(id: String) { write("m-$id.json", null); write("d-$id.txt", null) }
     fun draft(id: String?): String = read("d-${id ?: "new"}.txt") ?: ""
     fun saveDraft(id: String?, s: String) { write("d-${id ?: "new"}.txt", s.ifEmpty { null }) }

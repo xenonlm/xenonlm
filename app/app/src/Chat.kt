@@ -287,8 +287,11 @@ class MainView(private val ctx: Context, private val pf: Platform) : Shell(ctx),
     private fun clearFile() { App.file = null; composer.clearChip() }
 
     // ---- voice
+    /** wakes the speech models while you are still speaking (at most once every 90 s), so the first transcript is not the slow one */
+    private var warmAt = 0L
+    private fun warmUp() { val n = System.currentTimeMillis(); if (n - warmAt < 90_000) return; warmAt = n; Bg.stream { Api.warm() } }
     private fun startRec() {
-        if (composer.recording || App.generating) return
+        if (composer.recording || App.generating) return; warmUp()
         Perm.ask(Host.act, Manifest.permission.RECORD_AUDIO) { ok ->
             if (!ok) return@ask Toaster.show("Allow the microphone to dictate")
             val r = Recorder(); if (!r.start()) return@ask Toaster.show("Couldn't start the microphone")
@@ -299,7 +302,9 @@ class MainView(private val ctx: Context, private val pf: Platform) : Shell(ctx),
     private fun finishRec(send: Boolean) {
         val r = rec ?: return; recTick?.let { removeCallbacks(it) }; val my = ++recId
         if (!send) { r.cancel(); rec = null; composer.showRecording(false); return }
-        composer.setBusy(true, "Transcribing…"); composer.recCancel.setOnClickListener { recId++; rec = null; composer.showRecording(false); composer.recCancel.setOnClickListener { finishRec(false) } }
+        composer.setBusy(true, "Transcribing…"); val t0 = System.currentTimeMillis()
+        val tick = object : Runnable { override fun run() { if (recId != my || !composer.recording) return; val s = ((System.currentTimeMillis() - t0) / 1000).toInt(); composer.setBusy(true, if (s < 2) "Transcribing…" else "Transcribing… ${s}s"); postDelayed(this, 1000) } }; postDelayed(tick, 1000)
+        composer.recCancel.setOnClickListener { recId++; rec = null; composer.showRecording(false); composer.recCancel.setOnClickListener { finishRec(false) } }
         Bg.run({ val wav = r.stop() ?: throw Exception("Didn't catch anything"); val b64 = android.util.Base64.encodeToString(wav, android.util.Base64.NO_WRAP); val j = JSONObject(Api.transcribe(b64, "dictation")); if (j.has("error")) throw Exception(j.getString("error")); j.optString("text") }) { res ->
             if (recId != my) return@run; rec = null; composer.recCancel.setOnClickListener { finishRec(false) }; composer.showRecording(false)
             res.onSuccess { t -> post { insertText(t) } }.onFailure { Toaster.show(Fmt.friendly(it)) }
@@ -316,16 +321,24 @@ class MainView(private val ctx: Context, private val pf: Platform) : Shell(ctx),
         if (talk != null) return
         if (App.generating || App.busy) return Toaster.show("Wait for this reply to finish")
         if (App.editing != null) return Toaster.show("Finish editing first")
+        warmUp()
         Perm.ask(Host.act, Manifest.permission.RECORD_AUDIO) { ok ->
             if (!ok) return@ask Toaster.show("Allow the microphone to talk")
-            hush(); hideKeyboard(); talk = Talk(ctx, { t, part, cb -> talkSend(t, part, cb) }) { talk = null; talkCb = null; talkPart = null }.also { it.open() }
+            hush(); hideKeyboard(); talk = Talk(ctx, { t, part, cb -> talkSend(t, part, cb) }, { stopGen() }) { talk = null; talkCb = null; talkPart = null }.also { it.open() }
         }
     }
     /** a spoken turn goes in like a typed one (same chat, same saving); spoken text is already English, so no language check */
     private fun talkSend(t: String, part: (String) -> Unit, cb: (String?) -> Unit) {
-        if (App.busy || App.generating || App.editing != null) return cb(null)
+        if (App.editing != null) return cb(null)
+        if (App.busy || App.generating) return waitIdle(t, part, cb, 0)               // you interrupted him: his reply is being stopped, then yours goes in
         talkCb = cb; talkPart = part; langOk = t; composer.setText(t); send()
         if (!App.busy) talkDone(null)
+    }
+    private fun waitIdle(t: String, part: (String) -> Unit, cb: (String?) -> Unit, n: Int) {
+        if (n > 40) return cb(null)                                                    // about 6 s: give up
+        if (!App.busy && !App.generating) return talkSend(t, part, cb)
+        if (App.generating) stopGen()
+        postDelayed({ if (talk != null) waitIdle(t, part, cb, n + 1) }, 150)
     }
     /** the reply so far goes to Live talk as it grows, so he starts speaking after his first sentence instead of after his last */
     private fun talkDelta(content: String) { talkPart?.invoke(Md.split(content, true).answer) }
