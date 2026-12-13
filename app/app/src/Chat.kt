@@ -59,7 +59,7 @@ class MainView(private val ctx: Context, private val pf: Platform) : Shell(ctx),
     private val netBanner = LinearLayout(ctx); private val netText = text(ctx, "", 13.5f, Pal.MUTED); private val syncBar = View(ctx)
     private val sidebar = Sidebar(ctx, this); private var scrimView = View(ctx)
     private var avatarBmp: Bitmap? = null; private var netRetry: Runnable? = null; private var lastSync = 0L; private var syncN = 0
-    private var rec: Recorder? = null; private var recId = 0; private var recTick: Runnable? = null
+    private var rec: Recorder? = null; private var ear: PhoneEar? = null; private var recId = 0; private var recTick: Runnable? = null
     private var renderPending = false; private var caretAnim: ValueAnimator? = null; private val supportShown = HashSet<String>(); private var draftT: Runnable? = null
     private class Run(val m: Msg, val voice: Speaker?) { var finished = false }
     private val insetsCb: () -> Unit = { applyInsets() }
@@ -100,7 +100,7 @@ class MainView(private val ctx: Context, private val pf: Platform) : Shell(ctx),
         dock.viewTreeObserver.addOnGlobalLayoutListener { val h = dock.height + ctx.px(8f); if ((bottomSpacer.layoutParams?.height ?: 0) != h) { list.footerH = h; bottomSpacer.layoutParams = android.widget.AbsListView.LayoutParams(MATCH, h) } }
         Host.dockTop = { dock.height }
     }
-    private fun main_() { this.main = mainLayer; this.scrim = scrimView; this.side = sidebar; onOpenChange = { o -> if (o) sidebar.render(); if (o) Bars.push(Pal.DRAWER) else Bars.pop(Pal.DRAWER) } }
+    private fun main_() { this.main = mainLayer; this.scrim = scrimView; this.side = sidebar; onOpenChange = { o -> if (o) sidebar.render(); if (o) Bars.push(Pal.DRAWER) else Bars.pop(Pal.DRAWER) }; onEnter = { sidebar.enter() } }
     private fun hideKeyboard() { (ctx.getSystemService(Context.INPUT_METHOD_SERVICE) as android.view.inputmethod.InputMethodManager).hideSoftInputFromWindow(windowToken, 0); composer.input.clearFocus() }
 
     private fun applyInsets() {
@@ -116,9 +116,9 @@ class MainView(private val ctx: Context, private val pf: Platform) : Shell(ctx),
         composer.onEditCancel = { stopEdit() }; composer.onChipRemove = { clearFile(); syncSend() }
         composer.plus.setOnClickListener { plusMenu() }; modelBtn.setOnClickListener { modelMenu() }
         composer.onMic = { startRec() }; composer.onTalk = { startTalk() }; composer.recDone.setOnClickListener { finishRec(true) }; composer.recCancel.setOnClickListener { finishRec(false) }
-        composer.wave.source = { rec?.levels ?: FloatArray(Recorder.BARS) }
+        composer.wave.source = { ear?.levels ?: rec?.levels ?: FloatArray(Recorder.BARS) }
         list.onTouchScroll = { App.touch() }
-        list.setOnTouchListener { _, e -> if (e.actionMasked == android.view.MotionEvent.ACTION_DOWN) { hideKeyboard(); composer.closeTray(); App.touch() }; false }
+        list.setOnTouchListener { _, e -> if (e.actionMasked == android.view.MotionEvent.ACTION_DOWN) { hideKeyboard(); App.touch() }; false }
         composer.input.setOnFocusChangeListener { _, f -> if (f) postDelayed({ if (list.pinned) list.smoothScrollBy(Math.max(0, (list.getChildAt(list.childCount - 1)?.bottom ?: 0) - list.height), 260) }, 280) }
     }
 
@@ -232,12 +232,11 @@ class MainView(private val ctx: Context, private val pf: Platform) : Shell(ctx),
         val items = ArrayList<MenuItem>()
         if (App.editing == null) items.add(MenuItem("Upload a file", "file") { chooseFile() })
         if (App.webAvail) items.add(MenuItem("Web search", "globe", kind = "switch", on = App.webOn(), closeOnTap = false) { sw -> Prefs.set("web", sw?.on == true) })
-        if (items.isNotEmpty()) { composer.plusOpen(true); composer.openTray(items) { composer.plusOpen(false) } }
+        if (items.isNotEmpty()) { composer.plusOpen(true); Pop.show(composer.plus, items, above = true, minDp = 250, onClose = { composer.plusOpen(false) }) }
     }
     private fun newSchedule() {
         val cid = App.chatId; val draft = if (App.editing == null && App.file == null) composer.text().trim() else ""
-        val where = App.chat(cid)?.title?.let { "Sends in \u201C" + it.take(40) + "\u201D" } ?: "Starts a new chat"
-        Dialogs.schedule(draft, where) { text, at ->
+        Dialogs.schedule(draft) { text, at ->
             if (!Schedule.add(ctx, cid, text, at)) return@schedule Toaster.show("You can keep 20 scheduled messages")
             sidebar.render()
             if (draft.isNotEmpty() && App.chatId == cid && composer.text().trim() == draft) { composer.setText(""); Cache.saveDraft(cid, ""); syncSend() }
@@ -314,15 +313,30 @@ class MainView(private val ctx: Context, private val pf: Platform) : Shell(ctx),
     private var warmAt = 0L
     private fun warmUp() { val n = System.currentTimeMillis(); if (n - warmAt < 90_000) return; warmAt = n; Bg.stream { Api.warm() } }
     private fun startRec() {
-        if (composer.recording || App.generating) return; warmUp()
+        if (composer.recording || App.generating) return
         Perm.ask(Host.act, Manifest.permission.RECORD_AUDIO) { ok ->
             if (!ok) return@ask Toaster.show("Allow the microphone to dictate")
-            val r = Recorder(); if (!r.start()) return@ask Toaster.show("Couldn't start the microphone")
-            rec = r; recId++; composer.showRecording(true); hideKeyboard()
-            val t = object : Runnable { override fun run() { val rr = rec ?: return; if (!composer.recording) return; composer.setTime(rr.seconds); if (rr.seconds >= Recorder.MAX_SECS - 3) { finishRec(true); return }; postDelayed(this, 250) } }; recTick = t; postDelayed(t, 250)
+            if (PhoneEar.usable(ctx)) { val e = PhoneEar(ctx) { serverEar() }; if (e.start()) { ear = e; beginRec(); return@ask } }
+            warmUp(); val r = Recorder(); if (!r.start()) return@ask Toaster.show("Couldn't start the microphone")
+            rec = r; beginRec()
         }
     }
+    private fun beginRec() {
+        recId++; composer.showRecording(true); hideKeyboard()
+        val t = object : Runnable { override fun run() { if (!composer.recording) return; val sec = ear?.seconds ?: rec?.seconds ?: return; composer.setTime(sec); if (sec >= Recorder.MAX_SECS - 3) { finishRec(true); return }; postDelayed(this, 250) } }; recTick = t; postDelayed(t, 250)
+    }
+    private fun serverEar() {
+        val e = ear ?: return; ear = null; if (!composer.recording) return
+        warmUp(); val r = Recorder(); if (!r.start()) { recTick?.let { removeCallbacks(it) }; composer.showRecording(false); return Toaster.show("Couldn't start the microphone") }
+        r.startedAt = e.startedAt; rec = r
+    }
     private fun finishRec(send: Boolean) {
+        ear?.let { e -> recTick?.let { removeCallbacks(it) }; val my = ++recId
+            if (!send) { e.cancel(); ear = null; composer.showRecording(false); return }
+            composer.setBusy(true, "Finishing…")
+            composer.recCancel.setOnClickListener { recId++; e.cancel(); ear = null; composer.showRecording(false); composer.recCancel.setOnClickListener { finishRec(false) } }
+            e.finish { t -> if (recId != my) return@finish; ear = null; composer.recCancel.setOnClickListener { finishRec(false) }; composer.showRecording(false); insertText(t) }
+            return }
         val r = rec ?: return; recTick?.let { removeCallbacks(it) }; val my = ++recId
         if (!send) { r.cancel(); rec = null; composer.showRecording(false); return }
         composer.setBusy(true, "Transcribing…"); val t0 = System.currentTimeMillis()

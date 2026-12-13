@@ -35,13 +35,17 @@ import android.widget.TextView
 object Motion {
     val CURVE = PathInterpolator(0.2f, 0f, 0f, 1f)
     const val CHANGE = 120L; const val ARRIVE = 180L; const val MOVE = 240L; const val WAIT = 1200L
-    fun arrive(v: View) { v.animate().cancel(); v.alpha = 0f; v.translationY = v.context.fdp(4f); v.animate().alpha(1f).translationY(0f).setDuration(ARRIVE).setInterpolator(CURVE).setListener(null).start() }
+    fun arrive(v: View, delay: Long = 0L) { v.animate().cancel(); v.alpha = 0f; v.translationY = v.context.fdp(10f); v.animate().alpha(1f).translationY(0f).setStartDelay(delay).setDuration(ARRIVE + 40).setInterpolator(CURVE).setListener(null).start() }
+    fun grow(v: View, px: Float, py: Float) { v.animate().cancel(); v.pivotX = px; v.pivotY = py; v.alpha = 0f; v.scaleX = 0.86f; v.scaleY = 0.86f; v.animate().alpha(1f).scaleX(1f).scaleY(1f).setStartDelay(0L).setDuration(MOVE).setInterpolator(CURVE).setListener(null).start() }
+    fun shrink(v: View, end: () -> Unit) { v.animate().cancel(); v.isEnabled = false; v.animate().alpha(0f).scaleX(0.92f).scaleY(0.92f).setStartDelay(0L).setDuration(CHANGE + 40).setInterpolator(CURVE).setListener(null).withEndAction(end).start() }
+    fun stagger(g: android.view.ViewGroup, from: Int = 0, step: Long = 30L) { for (i in from until g.childCount) arrive(g.getChildAt(i), (i - from) * step) }
+    fun slideIn(v: View, dx: Float, delay: Long) { v.animate().cancel(); v.alpha = 0f; v.translationX = dx; v.animate().alpha(1f).translationX(0f).setStartDelay(delay).setDuration(MOVE).setInterpolator(CURVE).setListener(null).start() }
     /** a backdrop arriving with its panel: fade only */
     /** leaving: fade and sink 4 over 120 (Change), then `end` (it removes the view). Leaving is quicker than arriving, so nothing lingers. */
-    fun leave(v: View, end: () -> Unit) { v.animate().cancel(); v.isEnabled = false; v.animate().alpha(0f).translationY(v.context.fdp(4f)).setDuration(CHANGE).setInterpolator(CURVE).setListener(null).withEndAction(end).start() }
+    fun leave(v: View, end: () -> Unit) { v.animate().cancel(); v.isEnabled = false; v.animate().alpha(0f).translationY(v.context.fdp(8f)).setStartDelay(0L).setDuration(CHANGE + 30).setInterpolator(CURVE).setListener(null).withEndAction(end).start() }
     /** a small press-confirm for a toggled icon: dips to 80% and springs back */
-    fun pop(v: View) { v.animate().cancel(); v.scaleX = 0.8f; v.scaleY = 0.8f; v.animate().scaleX(1f).scaleY(1f).setDuration(ARRIVE).setInterpolator(android.view.animation.OvershootInterpolator(2.2f)).setListener(null).start() }
-    fun fadeIn(v: View) { v.animate().cancel(); v.alpha = 0f; v.animate().alpha(1f).setDuration(ARRIVE).setInterpolator(CURVE).setListener(null).start() }
+    fun pop(v: View) { v.animate().cancel(); v.scaleX = 0.8f; v.scaleY = 0.8f; v.animate().scaleX(1f).scaleY(1f).setStartDelay(0L).setDuration(ARRIVE).setInterpolator(android.view.animation.OvershootInterpolator(2.2f)).setListener(null).start() }
+    fun fadeIn(v: View) { v.animate().cancel(); v.alpha = 0f; v.animate().alpha(1f).setStartDelay(0L).setDuration(ARRIVE).setInterpolator(CURVE).setListener(null).start() }
     /** Wait, eased like the website's keyframe: t in 0..1 -> 1 at the ends, .35 in the middle */
     fun level(t: Float): Float = 1f - 0.65f * ((1f - Math.cos(t * 2.0 * Math.PI).toFloat()) / 2f)
     /** a running Wait pulse; whoever starts it cancels it when its view leaves the screen */
@@ -234,7 +238,7 @@ object Pop {
         for (it in items) card.addView(menuRow(ctx, it) { dismiss() }, lp(MATCH, WRAP))
         dismiss = {
             if (!closed) { closed = true; Back.remove(dismiss); onClose?.invoke(); catcher.setOnClickListener(null)
-                Motion.leave(card) { root.removeView(catcher) } }
+                Motion.shrink(card) { root.removeView(catcher) } }
         }
         catcher.setOnClickListener { dismiss() }
         root.addView(catcher, FrameLayout.LayoutParams(MATCH, MATCH))
@@ -245,7 +249,8 @@ object Pop {
         x = x.coerceIn(ctx.dp(8), Math.max(ctx.dp(8), root.width - w - ctx.dp(8)))
         var y = if (above) ay - h - ctx.px(gapDp) else ay + anchor.height + ctx.px(gapDp)
         y = y.coerceIn(ctx.dp(8), Math.max(ctx.dp(8), root.height - h - ctx.dp(8)))
-        catcher.addView(card, FrameLayout.LayoutParams(w, h).apply { leftMargin = x; topMargin = y }); Motion.arrive(card)
+        catcher.addView(card, FrameLayout.LayoutParams(w, h).apply { leftMargin = x; topMargin = y })
+        Motion.grow(card, (ax + anchor.width / 2f - x).coerceIn(0f, w.toFloat()), (ay + anchor.height / 2f - y).coerceIn(0f, h.toFloat())); Motion.stagger(card, step = 35L)
         Back.push(dismiss); return dismiss
     }
 }

@@ -158,3 +158,78 @@ class VoiceGate(private val onLevel: (Float) -> Unit, private val onUtterance: (
     }
     fun stop() { running = false }
 }
+
+class PhoneEar(private val ctx: android.content.Context, private val onFail: () -> Unit) {
+    companion object {
+        private var deviceBad = false; private var allBad = false
+        fun usable(ctx: android.content.Context): Boolean = !allBad && (android.speech.SpeechRecognizer.isRecognitionAvailable(ctx) || (!deviceBad && android.os.Build.VERSION.SDK_INT >= 31 && android.speech.SpeechRecognizer.isOnDeviceRecognitionAvailable(ctx)))
+    }
+    @Volatile var levels = FloatArray(Recorder.BARS)
+    var startedAt = 0L; val seconds get() = ((System.currentTimeMillis() - startedAt) / 1000).toInt()
+    private var sr: android.speech.SpeechRecognizer? = null; private var onDevice = false
+    private val said = StringBuilder(); private var partial = ""; private var heard = false; private var live = false; private var misses = 0; private var listening = false
+    private var finishing: ((String) -> Unit)? = null
+    private val h = android.os.Handler(android.os.Looper.getMainLooper()); private val shown = FloatArray(Recorder.BARS); private var phase = 0f
+    private val timeout = Runnable { deliver() }
+
+    fun start(): Boolean { startedAt = System.currentTimeMillis(); live = true; return open(!deviceBad) || open(false) }
+    private fun open(device: Boolean): Boolean {
+        close()
+        val dev = device && android.os.Build.VERSION.SDK_INT >= 31 && android.speech.SpeechRecognizer.isOnDeviceRecognitionAvailable(ctx)
+        if (!dev && !android.speech.SpeechRecognizer.isRecognitionAvailable(ctx)) return false
+        val r = try { if (dev && android.os.Build.VERSION.SDK_INT >= 31) android.speech.SpeechRecognizer.createOnDeviceSpeechRecognizer(ctx) else android.speech.SpeechRecognizer.createSpeechRecognizer(ctx) } catch (_: Throwable) { return false }
+        onDevice = dev; sr = r; r.setRecognitionListener(listener); return listen()
+    }
+    private fun listen(): Boolean = try { sr?.startListening(intent()); listening = sr != null; listening } catch (_: Throwable) { false }
+    private fun again(ms: Long) { h.postDelayed({ if (live && finishing == null) listen() }, ms) }
+    private fun intent() = android.content.Intent(android.speech.RecognizerIntent.ACTION_RECOGNIZE_SPEECH).apply {
+        putExtra(android.speech.RecognizerIntent.EXTRA_LANGUAGE_MODEL, android.speech.RecognizerIntent.LANGUAGE_MODEL_FREE_FORM)
+        putExtra(android.speech.RecognizerIntent.EXTRA_LANGUAGE, "en-US"); putExtra(android.speech.RecognizerIntent.EXTRA_PARTIAL_RESULTS, true)
+        putExtra(android.speech.RecognizerIntent.EXTRA_PREFER_OFFLINE, true); putExtra(android.speech.RecognizerIntent.EXTRA_MAX_RESULTS, 1)
+        putExtra(android.speech.RecognizerIntent.EXTRA_CALLING_PACKAGE, ctx.packageName)
+        putExtra(android.speech.RecognizerIntent.EXTRA_SPEECH_INPUT_COMPLETE_SILENCE_LENGTH_MILLIS, 5000L); putExtra(android.speech.RecognizerIntent.EXTRA_SPEECH_INPUT_POSSIBLY_COMPLETE_SILENCE_LENGTH_MILLIS, 5000L)
+    }
+    private fun best(b: android.os.Bundle?): String = b?.getStringArrayList(android.speech.SpeechRecognizer.RESULTS_RECOGNITION)?.firstOrNull()?.trim().orEmpty()
+    private fun text(): String = (said.toString() + " " + partial).trim().replace(Regex("\\s+"), " ")
+    private val listener = object : android.speech.RecognitionListener {
+        override fun onReadyForSpeech(p: android.os.Bundle?) {}
+        override fun onBeginningOfSpeech() { heard = true }
+        override fun onRmsChanged(db: Float) {
+            val v = ((db + 2f) / 12f).coerceIn(0f, 1f); phase += 0.37f; val mid = (Recorder.BARS - 1) / 2f
+            for (i in shown.indices) { val shape = 1f - 0.55f * Math.abs(i - mid) / mid; val wob = 0.75f + 0.25f * Math.sin((phase + i * 0.9f).toDouble()).toFloat(); val t = v * shape * wob; shown[i] += (t - shown[i]) * (if (t > shown[i]) 0.6f else 0.2f) }
+            levels = shown.copyOf()
+        }
+        override fun onBufferReceived(b: ByteArray?) {}
+        override fun onEndOfSpeech() {}
+        override fun onPartialResults(b: android.os.Bundle?) { val t = best(b); if (t.isNotEmpty()) { partial = t; heard = true } }
+        override fun onEvent(t: Int, b: android.os.Bundle?) {}
+        override fun onResults(b: android.os.Bundle?) {
+            listening = false; val t = best(b).ifEmpty { partial }; if (t.isNotEmpty()) { if (said.isNotEmpty()) said.append(' '); said.append(t) }; partial = ""; misses = 0
+            if (finishing != null) deliver() else if (live) again(60)
+        }
+        override fun onError(code: Int) {
+            listening = false
+            if (finishing != null) return deliver()
+            if (!live) return
+            if (partial.isNotEmpty()) { if (said.isNotEmpty()) said.append(' '); said.append(partial); partial = "" }
+            if (code == android.speech.SpeechRecognizer.ERROR_NO_MATCH || code == android.speech.SpeechRecognizer.ERROR_SPEECH_TIMEOUT) return again(120)
+            if (said.isEmpty() && (!heard || misses >= 2)) {
+                val wasDevice = onDevice; if (wasDevice) deviceBad = true
+                h.post { if (!live || finishing != null) return@post; if (wasDevice && open(false)) return@post
+                    allBad = code == android.speech.SpeechRecognizer.ERROR_INSUFFICIENT_PERMISSIONS || code == 12 || code == 13
+                    live = false; close(); onFail() }
+                return
+            }
+            if (++misses <= 4) again(300)
+        }
+    }
+    fun finish(cb: (String) -> Unit) {
+        live = false; finishing = cb; h.removeCallbacksAndMessages(null)
+        if (!listening) return deliver()
+        try { sr?.stopListening() } catch (_: Throwable) { return deliver() }
+        h.postDelayed(timeout, 2500)
+    }
+    private fun deliver() { val cb = finishing ?: return; finishing = null; h.removeCallbacksAndMessages(null); val t = text(); close(); cb(t) }
+    fun cancel() { live = false; finishing = null; h.removeCallbacksAndMessages(null); close() }
+    private fun close() { val r = sr ?: return; sr = null; try { r.cancel() } catch (_: Throwable) {}; try { r.destroy() } catch (_: Throwable) {} }
+}
