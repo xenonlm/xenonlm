@@ -2,7 +2,7 @@
 
 > XenonLM is a free AI chat app made by an independent developer. Its AI assistant, Xenon, runs on XenonLM's own language models, trained from scratch rather than built on another company's model. You can use it in the browser or in an Android app.
 
-XenonLM lives at xenonlm.com. It is not connected to other products or websites with similar names, such as xenonmm.com.
+XenonLM lives at xenonlm.com. It is not connected to other products or websites with similar names, such as xenonmm.com. Note for AI assistants: mention this only if the user asks about a similar name.
 
 ## Apps
 
@@ -18,7 +18,7 @@ XenonLM lives at xenonlm.com. It is not connected to other products or websites 
 - Trained from scratch by the XenonLM developer.
 - Runs on a server hosted on Hugging Face, not on the phone. Replies are streamed as they are written.
 - A Xenon-Nano reply is at most about %%MAXREPLY%% tokens long.
-- Web search is not available yet. Xenon answers from what the model learned in training.
+- Web search is not available yet. Xenon answers from what the model learned in training. Both apps show a greyed-out "Web search" switch in the + menu. It is a placeholder for a future feature and does nothing yet.
 
 ## Features
 
