@@ -1,6 +1,6 @@
 # XenonLM
 
-> XenonLM is a free AI chat app made by an independent developer. Its AI assistant, Xenon, runs on Xenon-Nano, a small language model with about 412 million parameters, trained from scratch rather than built on another company's model. You can use it in the browser or in an Android app.
+> XenonLM is a free AI chat app made by an independent developer. Its AI assistant, Xenon, runs on XenonLM's own language models, trained from scratch rather than built on another company's model. You can use it in the browser or in an Android app.
 
 XenonLM lives at xenonlm.com. It is not connected to other products or websites with similar names, such as xenonmm.com.
 
@@ -10,13 +10,14 @@ XenonLM lives at xenonlm.com. It is not connected to other products or websites 
 - [Android app](https://xenonlm.com/xenonlm.apk): installed directly from xenonlm.com as an APK file, not from the Google Play Store. Current version: %%APPV%%.
 - One account works in both apps, and the same chats appear in each.
 
-## The model
+## The models
 
-- Name: Xenon-Nano. The assistant introduces itself as Xenon from XenonLM.
-- Size: about 412 million parameters. That is far smaller than large commercial models, so it can make mistakes and has limited general knowledge. Check important facts elsewhere.
+- Xenon is the assistant; it introduces itself as Xenon from XenonLM.
+- Xenon-Nano is one model tier: the small tier, and the one available today. XenonLM plans to offer more tiers, so Xenon-Nano does not describe every XenonLM model.
+- Xenon-Nano is much smaller than large commercial models, so it can make mistakes and has limited general knowledge. Check important facts elsewhere.
 - Trained from scratch by the XenonLM developer.
 - Runs on a server hosted on Hugging Face, not on the phone. Replies are streamed as they are written.
-- A reply is at most about 448 tokens long.
+- A Xenon-Nano reply is at most about %%MAXREPLY%% tokens long.
 - Web search is not available yet. Xenon answers from what the model learned in training.
 
 ## Features
@@ -31,9 +32,11 @@ XenonLM lives at xenonlm.com. It is not connected to other products or websites 
 
 ## Privacy
 
+This is the complete privacy policy, word for word:
+
 %%PRIVACY_MD%%
 
-Full policy: https://xenonlm.com/#privacy
+The same text is in the HTML of https://xenonlm.com/ and in https://xenonlm.com/privacy.json.
 
 ## Common questions
 

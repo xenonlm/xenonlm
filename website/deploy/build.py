@@ -6,6 +6,7 @@ files = sorted(os.path.join(dp, f) for dp, _, fs in os.walk(SRC) for f in fs)
 V = hashlib.sha1(b"".join(open(p, "rb").read() for p in files)).hexdigest()[:10]
 APPV = str(json.load(open(os.path.join(SRC, "app-version.json")))["versionName"])
 if not all(c.isdigit() or c == "." for c in APPV): sys.exit("bad versionName")
+MAXR = str(int(next(m for m in json.load(open(os.path.join(SRC, "models.json")))["models"] if m.get("name") == "Xenon-Nano")["maxReply"]))
 pol = json.load(open(os.path.join(SRC, "privacy.json")))
 paras = [(str(x.get("h") or ""), [str(t) for t in x.get("p", []) if t]) for x in pol["sections"]]
 if not any(ps for _, ps in paras): sys.exit("empty privacy policy")
@@ -23,6 +24,6 @@ for dp, _, fs in os.walk(OUT):
     for f in fs:
         if f.endswith((".html", ".js", ".css", ".webmanifest", ".txt")) and "vendor" not in dp:
             p = os.path.join(dp, f); s = open(p, encoding="utf-8").read()
-            s = s.replace("%%SUPABASE_URL%%", SUPA).replace("%%SUPABASE_KEY%%", KEY).replace("%%V%%", V).replace("%%APPV%%", APPV)
+            s = s.replace("%%SUPABASE_URL%%", SUPA).replace("%%SUPABASE_KEY%%", KEY).replace("%%V%%", V).replace("%%APPV%%", APPV).replace("%%MAXREPLY%%", MAXR)
             open(p, "w", encoding="utf-8").write(s.replace("%%PRIVACY%%", PH).replace("%%PRIVACY_MD%%", PM))
 print("built", len(files), "files, version", V)
