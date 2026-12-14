@@ -729,7 +729,7 @@ async function streamInner(regen, prep) {
   };
   try {
     const withSearch = new Set(state.messages.filter((x) => x !== m && x.role === "assistant" && x.search).slice(-2));       // the page already has the chat: send it, so the server needn't fetch it from the far-away database
-    const history = JSON.stringify(state.messages.filter((x) => x !== m && x.content).map((x) => ({ role: x.role, content: x.content, ...(withSearch.has(x) ? { search: { query: x.search.query, results: (x.search.results || []).map(({ domain, title, snippet, url }) => ({ domain, title, snippet, url })) } } : {}) })));
+    const history = JSON.stringify(state.messages.filter((x) => x !== m && x.content).map((x) => ({ role: x.role, content: x.role === "assistant" ? x.content.replace(/<think>[\s\S]*?(<\/think>|$)/g, "").trim() : x.content, ...(withSearch.has(x) ? { search: { query: x.search.query, results: (x.search.results || []).map(({ domain, title, snippet, url }) => ({ domain, title, snippet, url })) } } : {}) })));
     for await (const msg of chatEvents({ access_token: await token(), chat_id: chatId, regenerate: regen, model: currentModel().id, temperature: s.temperature, top_p: s.top_p, max_reply: Math.max(s.max_reply, currentModel().maxReply || 0), web: false, history, ...chatExtras() })) {
       if (msg.t === "delta") {
         if (!t0) t0 = performance.now();

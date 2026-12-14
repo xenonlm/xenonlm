@@ -446,10 +446,11 @@ class MainView(private val ctx: Context, private val pf: Platform) : Shell(ctx),
         refreshList(); stream(true, null) { _ -> }
     }
     override fun regenerate() = regenerate0()
+    private val PAST_THINK = Regex("<think>[\\s\\S]*?(</think>|$)")
     private fun history(skip: Msg): String {
         val withSearch = App.messages.filter { it !== skip && it.role == "assistant" && it.search != null }.takeLast(2).toSet(); val a = JSONArray()
         for (x in App.messages) { if (x === skip || x.content.isEmpty() || x.role == "support" || x.role == "help" || x.role == "skel") continue
-            val o = jsonOf("role" to x.role, "content" to (if (x.role == "user") x.en ?: x.content else x.content))
+            val o = jsonOf("role" to x.role, "content" to (if (x.role == "user") x.en ?: x.content else x.content.replace(PAST_THINK, "").trim()))
             if (x in withSearch) { val s = x.search!!; val res = JSONArray(); val rr = s.optJSONArray("results"); if (rr != null) for (i in 0 until rr.length()) { val r = rr.getJSONObject(i); res.put(jsonOf("domain" to r.opt("domain"), "title" to r.opt("title"), "snippet" to r.opt("snippet"), "url" to r.opt("url"))) }
                 o.put("search", jsonOf("query" to s.opt("query"), "results" to res, "sources" to (s.optJSONArray("sources") ?: JSONArray()))) }
             a.put(o) }

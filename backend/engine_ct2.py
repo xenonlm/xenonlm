@@ -1,6 +1,7 @@
 """Xenon-Nano fast engine: the same 154M model, run by CTranslate2 (8-bit weights, fused CPU kernels, no Python in the per-token loop).
 Same interface as engine_nano.Engine (tok, lock, render, count, warm, respond), so the app code is shared. If anything fails to load, app.py falls back to the PyTorch engine."""
-import os, json, time, threading
+import os, re, json, time, threading
+_THINK = re.compile(r"<think>[\s\S]*?(?:</think>|$)")
 from tokenizers import Tokenizer
 
 END_TOKENS = ["<|im_end|>", "<|endoftext|>", "<|im_start|>"]
@@ -29,7 +30,7 @@ class Engine:
     # the model's own chat format, exactly as in training (no persona prompt: the personality is in the weights)
     def render(self, msgs, tools=None, think=False, web=None):
         head = f"<|im_start|>system\nsearch: {'on' if web else 'off'}<|im_end|>\n" if web is not None else ""     # only for models trained with it
-        s = "".join(f"<|im_start|>{m['role']}\n{m['content'].strip()}<|im_end|>\n" for m in msgs if m["role"] in ("user", "assistant", "search"))
+        s = "".join(f"<|im_start|>{m['role']}\n{(_THINK.sub('', m['content']) if m['role'] == 'assistant' else m['content']).strip()}<|im_end|>\n" for m in msgs if m["role"] in ("user", "assistant", "search"))
         return head + s + "<|im_start|>assistant\n"
     def count(self, text): return len(self.t.encode(text).ids)
     def warm(self):
