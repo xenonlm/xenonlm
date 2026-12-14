@@ -85,22 +85,6 @@ object Stt {
         return t.substring(0, 1).uppercase() + t.substring(1)
     }
     private fun said(json: String): String = try { JSONObject(json).optString("text") } catch (_: Throwable) { "" }
-
-    fun transcribe(ctx: Context, pcm: ByteArray, onPart: ((Float) -> Unit)? = null): String {
-        val m = take(ctx)
-        try {
-            val r = org.vosk.Recognizer(m, Recorder.RATE.toFloat()); val sb = StringBuilder(); val step = 8000; var i = 0; var lastP = -1
-            try {
-                while (i < pcm.size) {
-                    val n = Math.min(step, pcm.size - i); val chunk = if (i == 0 && n == pcm.size) pcm else pcm.copyOfRange(i, i + n)
-                    if (r.acceptWaveForm(chunk, n)) sb.append(' ').append(said(r.result))
-                    i += n; val p = (i * 100L / pcm.size).toInt(); if (onPart != null && p != lastP) { lastP = p; val f = i.toFloat() / pcm.size; main.post { onPart(f) } }
-                }
-                sb.append(' ').append(said(r.finalResult))
-            } finally { r.close() }
-            return tidy(sb.toString())
-        } finally { give() }
-    }
 }
 
 class Dictation(private val ctx: Context) {

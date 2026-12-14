@@ -21,7 +21,7 @@ async function tfetch(url, opts = {}) {
 const SB_URL = "%%SUPABASE_URL%%", SB_KEY = "%%SUPABASE_KEY%%";
 const sb = createClient(SB_URL, SB_KEY, { global: { fetch: tfetch } });
 const $ = (id) => document.getElementById(id);
-const MAX_FILE_BYTES = 2 * 1024 * 1024, MAX_GIF_BYTES = 15 * 1024 * 1024, PFP_SIZE = 256;
+const MAX_GIF_BYTES = 15 * 1024 * 1024, PFP_SIZE = 256;
 const DEFAULTS = { temperature: 0.7, top_p: 0.9, max_reply: 512 };
 const FILE_RE = /^\[File: ([^\]\n]{1,200})\]\n([\s\S]*?)\n\[End of file\](?:\n\n)?/;
 
@@ -405,10 +405,10 @@ async function deleteChat(id) {
 }
 
 // ---------------------------------------------------------------- one chat
-function newChat() { swapAnim(); if (state.editing) stopEdit(); state.chatId = null; state.messages = []; clearFile(); renderMessages(); setFull(false); renderChats(); closeSide(); restoreDraft(); saveSpot(); }
+function newChat() { swapAnim(); if (state.editing) stopEdit(); state.chatId = null; state.messages = []; renderMessages(); setFull(false); renderChats(); closeSide(); restoreDraft(); saveSpot(); }
 async function openChat(id, spot) {
   if (state.busy) { closeSide(); return toast("Xenon is still replying"); }
-  if (state.editing) stopEdit(); state.chatId = id; clearFile(); closeSide(); renderChats(); restoreDraft();
+  if (state.editing) stopEdit(); state.chatId = id; closeSide(); renderChats(); restoreDraft();
   const box = $("messages"); setFull(state.chats.find((c) => c.id === id)?.status === "full");
   const place = () => { if (spot && !spot.atBottom) box.scrollTop = spot.scroll; else box.scrollTop = box.scrollHeight; };
   const cached = store(ck("msgs." + id));
@@ -442,15 +442,13 @@ function renderMessages(animIdx = -1) {
   const box = $("messages"); box.replaceChildren();
   state.messages.forEach((m, i) => { const el = msgEl(m, i === state.messages.length - 1); if (i === animIdx) el.classList.add("enter"); box.append(el); });
 }
-function fileChip(name, sub) { const c = document.createElement("div"); c.className = "file-chip"; c.innerHTML = `${icon("file")}<span class="name"></span><small></small>`; c.querySelector(".name").textContent = name; c.querySelector("small").textContent = sub || ""; return c; }
 function msgEl(m, isLast) {
   const el = document.createElement("div"); el.className = "msg " + m.role;
   if (m.role === "user") {
-    let text = m.content; const f = text.match(FILE_RE);
-    if (f) { el.append(fileChip(f[1], "")); text = text.slice(f[0].length); }
-    if (text.trim()) { const b = document.createElement("div"); b.className = "bubble text"; b.textContent = text; el.append(b); }
+    const f = m.content.match(FILE_RE), text = f ? m.content.slice(f[0].length).trim() || f[1] : m.content;
+    const b = document.createElement("div"); b.className = "bubble text"; b.textContent = text; el.append(b);
     const meta = document.createElement("div"); meta.className = "meta";
-    if (m.id) { meta.append(actBtn("copy", "Copy", (e) => copy(text || m.content, e.currentTarget)), actBtn("edit", "Edit", () => startEdit(m))); }
+    if (m.id) { meta.append(actBtn("copy", "Copy", (e) => copy(text, e.currentTarget)), actBtn("edit", "Edit", () => startEdit(m))); }
     el.append(meta);
   } else {
     el.innerHTML = `<div class="text"></div><div class="meta"></div>`;
@@ -467,8 +465,6 @@ function fillMeta(meta, m, isLast) {
 }
 function copy(text, btn) { navigator.clipboard.writeText(text).then(() => { btn.innerHTML = icon("check"); btn.classList.add("done"); setTimeout(() => { btn.innerHTML = icon("copy"); btn.classList.remove("done"); }, 1400); }); }
 
-// ---------------------------------------------------------------- attachments (text only)
-const OK_EXT = /\.(txt|md|markdown|csv|tsv|json|jsonl|xml|html?|log|ya?ml|ini|toml|srt|vtt|pdf)$/i, AUDIO_EXT = /\.(mp3|wav|m4a|aac|ogg|oga|opus|flac|weba|webm)$/i, MAX_TEXT_BYTES = 2 * 1024 * 1024, MAX_AUDIO_BYTES = 40 * 1024 * 1024;
 $("plus").onclick = (e) => { e.stopPropagation(); const m = $("plus-menu"), open = m.hidden; closeMenus(); if (open) { m.hidden = false; $("plus").setAttribute("aria-expanded", "true"); } };
 // ---- model picker: the list comes from /models.json on the site (not from this file), so a new model appears by editing that file. The page shows the saved list instantly and refreshes it quietly.
 const FALLBACK_MODELS = { default: "xenon-nano", models: [{ id: "xenon-nano", name: "Xenon-Nano", maxReply: 160 }] };
@@ -495,39 +491,7 @@ fetch("/models.json", { cache: "no-cache" }).then((r) => (r.ok ? r.json() : null
   if (!j || !Array.isArray(j.models)) return; const ms = j.models.filter((m) => m && typeof m.id === "string" && typeof m.name === "string" && m.id.length < 40 && m.name.length < 24).map((m) => ({ ...m, space: typeof m.space === "string" && /^https:\/\/[a-z0-9-]+\.hf\.space$/.test(m.space) ? m.space : undefined, levels: Array.isArray(m.levels) ? m.levels.filter((l) => l === "base" || l === "high") : undefined, maxReply: Number.isFinite(m.maxReply) ? Math.min(m.maxReply, 4096) : undefined })).slice(0, 8);
   if (!ms.length) return; modelList = { default: ms.some((m) => m.id === j.default) ? j.default : ms[0].id, models: ms }; store("xenon.models", modelList); renderModels();
 }).catch(() => {});
-$("m-file").onclick = () => { closeMenus(); if (!state.editing) $("file").click(); };
 $("m-web").onclick = (e) => { e.stopPropagation(); toast("Web search isn't available yet"); };
-$("file").onchange = async () => {
-  const f = $("file").files[0]; $("file").value = ""; if (!f) return;
-  const audio = AUDIO_EXT.test(f.name);
-  if (!audio && !OK_EXT.test(f.name)) return toast("Xenon reads text, Markdown, CSV, JSON, PDF and audio files");
-  if (f.size > (audio ? MAX_AUDIO_BYTES : MAX_TEXT_BYTES)) return toast(`That file is too big (max ${audio ? 40 : 2} MB)`);
-  state.file = null; showChip(f.name, audio ? "Listening…" : "Reading…"); syncSend();
-  try {
-    let text = audio ? await speechToText(f, "file") : /\.pdf$/i.test(f.name) || f.type === "application/pdf" ? await pdfText(f) : await f.text();
-    text = text.replace(/\r\n/g, "\n").replace(/\u0000/g, "").trim();
-    if (!text) throw new Error(audio ? "No words found in this audio (music without singing?)" : "No readable text in this file");
-    if (!audio && (text.match(/�/g) || []).length > text.length * 0.02) throw new Error("This doesn't look like a text file");
-    const r = JSON.parse((await (await api(currentModel().space)).predict("/count_tokens", { access_token: await token(), chat_id: state.chatId || "", text, used: state.chats.find((c) => c.id === state.chatId)?.context_tokens ?? 0 })).data[0]);
-    if (r.error) throw new Error(r.error);
-    state.file = { name: f.name.slice(0, 120), text, tokens: r.tokens, ok: r.tokens <= r.allowed, allowed: r.allowed };
-    showChip(state.file.name, state.file.ok ? `${r.tokens.toLocaleString()} tokens` : `Too long: ${r.tokens.toLocaleString()} / ${r.allowed.toLocaleString()} tokens`, !state.file.ok);
-  } catch (err) { console.error(err); clearFile(); toast(err.message || "Couldn't read that file"); }
-  syncSend();
-};
-async function pdfText(file) {
-  if (!window.pdfjsLib) await new Promise((res, rej) => { const s = document.createElement("script"); s.src = "/vendor/pdf.min.js?v=%%V%%"; s.onload = res; s.onerror = () => rej(new Error("Couldn't load the PDF reader")); document.head.append(s); });
-  pdfjsLib.GlobalWorkerOptions.workerSrc = "/vendor/pdf.worker.min.js?v=%%V%%";
-  const pdf = await pdfjsLib.getDocument({ data: await file.arrayBuffer(), isEvalSupported: false }).promise; let out = "";
-  for (let p = 1; p <= Math.min(pdf.numPages, 60); p++) { const tc = await (await pdf.getPage(p)).getTextContent(); out += tc.items.map((i) => i.str + (i.hasEOL ? "\n" : " ")).join("") + "\n\n"; }
-  return out;
-}
-function showChip(name, sub, bad = false) {
-  const row = $("attach-row"); row.replaceChildren(); const c = fileChip(name, sub); if (bad) c.classList.add("bad");
-  const x = document.createElement("button"); x.type = "button"; x.className = "chip-x"; x.setAttribute("aria-label", "Remove file"); x.innerHTML = icon("x"); x.onclick = () => { clearFile(); syncSend(); };
-  c.append(x); row.append(c); row.hidden = false;
-}
-function clearFile() { state.file = null; $("attach-row").replaceChildren(); $("attach-row").hidden = true; syncSend(); }
 
 // ---------------------------------------------------------------- voice: speak -> text, and audio files -> text (done on the Xenon server, nothing is saved)
 const MAX_AUDIO_SECS = 360;
@@ -543,9 +507,9 @@ async function toWav16k(blob) {                                                 
   for (let i = 0; i < n; i++) { const x = Math.max(-1, Math.min(1, f[i])); v.setInt16(44 + i * 2, x < 0 ? x * 0x8000 : x * 0x7fff, true); }
   return await new Promise((res, rej) => { const r = new FileReader(); r.onload = () => res(r.result.split(",")[1]); r.onerror = rej; r.readAsDataURL(new Blob([buf], { type: "audio/wav" })); });
 }
-async function speechToText(blob, mode = "dictation") {
+async function speechToText(blob) {
   const b64 = await toWav16k(blob);
-  const r = JSON.parse((await (await api()).predict("/transcribe", { access_token: await token(), b64, mode })).data[0]);
+  const r = JSON.parse((await (await api()).predict("/transcribe", { access_token: await token(), b64, mode: "dictation" })).data[0]);
   if (r.error) throw new Error(r.error); return r.text || "";
 }
 const rec = { on: false, id: 0, stop: () => {} }, BARS = 27;
@@ -617,9 +581,9 @@ async function stopGen() {
 }
 const SEND_LABEL = { mic: "Dictate", send: "Send", stop: "Stop" };
 function syncSend() {
-  const b = $("send"), t = input.value.trim(), f = state.file;
-  const on = state.generating || (state.editing ? !state.busy && (!!t || !!state.editing.prefix) : !state.busy && (!!t || !!f) && (!f || f.ok));
-  const mic = !on && !state.generating && $("attach-row").hidden && !state.editing && !rec.on;
+  const b = $("send"), t = input.value.trim();
+  const on = state.generating || (state.editing ? !state.busy && (!!t || !!state.editing.prefix) : !state.busy && !!t);
+  const mic = !on && !state.generating && !state.editing && !rec.on;
   const mode = state.generating ? "stop" : mic ? "mic" : "send";
   b.disabled = !on && !mic;
   if (b.dataset.mode !== mode) { b.dataset.mode = b.parentNode.dataset.mode = mode; b.setAttribute("aria-label", SEND_LABEL[mode]); $("talk").tabIndex = mode === "mic" ? 0 : -1; $("talk").setAttribute("aria-hidden", String(mode !== "mic")); }
@@ -641,15 +605,15 @@ $("composer").onsubmit = async (e) => {
   e.preventDefault(); if (state.generating) return stopGen(); const text = input.value.trim();
   if (notEnglish(text)) { toast(NON_EN); return; }
   if (state.editing) { if ((text || state.editing.prefix) && !state.busy) await submitEdit(text); return; }
-  if ((!text && !state.file) || state.busy || (state.file && !state.file.ok)) return;
-  const sentFile = state.file, content = ((sentFile ? `[File: ${sentFile.name}]\n${sentFile.text}\n[End of file]\n\n` : "") + text).trim();
+  if (!text || state.busy) return;
+  const content = text;
   state.busy = true;
   const tmp = { role: "user", content };                                            // shown right now, saved a moment later
-  input.value = ""; input.style.height = "auto"; clearFile(); store(draftKey(), ""); syncSend();
+  input.value = ""; input.style.height = "auto"; store(draftKey(), ""); syncSend();
   state.messages.push(tmp); const userEl = msgEl(tmp, false); userEl.classList.add("enter"); $("messages").querySelectorAll('.act[aria-label="Regenerate"]').forEach((b) => b.remove()); $("messages").append(userEl); $("messages").scrollTop = $("messages").scrollHeight;
   const prep = async () => {
     if (!state.chatId) {
-      const { data, error } = await sb.from("chats").insert({ title: shortTitle(text || sentFile.name), model: "xenon-lite" }).select("id,title,status,updated_at,context_tokens").single();
+      const { data, error } = await sb.from("chats").insert({ title: shortTitle(text), model: "xenon-lite" }).select("id,title,status,updated_at,context_tokens").single();
       if (error) throw error; state.chats.unshift(data); state.chatId = data.id; renderChats();
     }
     const { data: msg, error } = await sb.from("messages").insert({ chat_id: state.chatId, role: "user", content }).select("id,role,content").single();
@@ -672,11 +636,10 @@ function startEdit(m) {
   const f = m.content.match(FILE_RE);
   state.editing = { m, prefix: f ? f[0] : "" };
   input.value = m.content.slice(state.editing.prefix.length);
-  $("edit-row").hidden = false; clearFile(); $("m-file").hidden = true;
-  if (f) { showChip(f[1], "attached"); $("attach-row").querySelector(".chip-x").onclick = () => { state.editing.prefix = ""; clearFile(); syncSend(); }; }
+  $("edit-row").hidden = false;
   input.dispatchEvent(new Event("input")); input.focus(); input.setSelectionRange(input.value.length, input.value.length);
 }
-function stopEdit() { state.editing = null; clearFile(); $("edit-row").hidden = true; $("m-file").hidden = false; input.value = ""; input.dispatchEvent(new Event("input")); }
+function stopEdit() { state.editing = null; $("edit-row").hidden = true; input.value = ""; input.dispatchEvent(new Event("input")); }
 $("edit-cancel").onclick = stopEdit;
 async function submitEdit(text) {
   const { m, prefix } = state.editing; const content = (prefix + text).trim(); if (!content) return;
@@ -807,7 +770,7 @@ async function checkBuild() {
   try {
     const html = await (await fetch("/app", { cache: "no-store" })).text(), live = (html.match(/app\.js\?v=([a-z0-9]+)/) || [])[1];
     if (!live || live === BUILD) return;
-    const idle = !state.busy && !state.generating && !input.value.trim() && !state.file && $("rec-bar").hidden && !document.querySelector("dialog[open]");
+    const idle = !state.busy && !state.generating && !input.value.trim() && $("rec-bar").hidden && !document.querySelector("dialog[open]");
     if (idle) { try { (await caches.keys()).forEach((k) => k.startsWith("xenonlm-") && caches.delete(k)); } catch {} location.reload(); } else lastBuildCheck = Date.now() - 12000;
   } catch {}
 }

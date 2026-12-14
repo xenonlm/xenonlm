@@ -68,7 +68,6 @@ object Api {
         return out ?: throw HttpErr(504, "no answer")
     }
     fun models(): JSONArray = JSONArray(space("models").getString(0))
-    fun countTokens(chatId: String?, text: String, used: Int): JSONObject = JSONObject(space("count_tokens", Session.token(), chatId ?: "", text, used, base = App.spaceBase ?: Cfg.SPACE).getString(0))
     fun stop(chatId: String?, base: String = Cfg.SPACE) { space("stop", Session.token(), chatId ?: "", base = base) }
     fun checkLink(url: String): Boolean = space("check_link", Session.token(), url, timeoutMs = 25000).getString(0).trim() == "OK"
     fun transcribe(b64: String, mode: String): String = space("transcribe", Session.token(), b64, mode, timeoutMs = 180000).getString(0)

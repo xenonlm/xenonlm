@@ -49,7 +49,6 @@ object Cache {
     fun wipeUser() { io.execute { try { f("x").parentFile?.deleteRecursively() } catch (_: Throwable) {} } }
 }
 
-class Attached(val name: String, val text: String, val tokens: Int, val ok: Boolean, val allowed: Int)
 
 /** everything the chat screen shows, in one place */
 object App {
@@ -58,7 +57,6 @@ object App {
     var messages = ArrayList<Msg>()
     var busy = false; @Volatile var generating = false; var stopping = false; var full = false
     var name = "You"; var avatarPath: String? = null
-    var file: Attached? = null
     var editing: Msg? = null; var editPrefix = ""
     var models: JSONObject? = null
     fun chat(id: String?) = chats.firstOrNull { it.id == id }

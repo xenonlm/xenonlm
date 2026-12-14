@@ -29,7 +29,7 @@ interface RowActions {
     fun copy(text: String, done: () -> Unit)
     fun edit(m: Msg)
     fun regenerate()
-    fun openFile(name: String, text: String)
+    fun pickCmd(c: Cmd)
     fun openSource(r: JSONObject)
     fun supportOpen()
     fun supportDismiss()
@@ -54,32 +54,6 @@ fun actButton(ctx: Context, icon: String, label: String, onTap: (FrameLayout, Ic
     f.addView(ico, FrameLayout.LayoutParams(ctx.px(17f), ctx.px(17f), Gravity.CENTER)); f.contentDescription = label
     f.isClickable = true; f.isFocusable = true; f.pressFx(); f.setOnClickListener { onTap(f, ico) }
     f.layoutParams = LinearLayout.LayoutParams(ctx.px(32f), ctx.px(32f)); return f
-}
-
-/** .file-chip: 14px text on a 1.55 line, 8/12 padding + 1px border, 14px corners, 18px icon, 8px gaps */
-class FileChip(ctx: Context, name: String, sub: String = "", bad: Boolean = false) : LinearLayout(ctx) {
-    private val nameView: CssText
-    private var subView: View? = null
-    private var limit = 0
-    init {
-        orientation = HORIZONTAL; gravity = Gravity.CENTER_VERTICAL; setPadding(ctx.px(13f), ctx.px(9f), ctx.px(13f), ctx.px(9f)); clipToPadding = false; clipChildren = false     // the remove button pokes into the padding and must not be cut
-        background = box(Pal.S1, 14f, ctx, if (bad) (Pal.DANGER and 0x00FFFFFF) or 0x66000000 else Pal.LINE)
-        addView(Ico(ctx, "file", 18, 1.8f, Pal.MUTED), LayoutParams(ctx.px(18f), ctx.px(18f)).apply { rightMargin = ctx.px(8f) })
-        nameView = text(ctx, name, 14f, Pal.TEXT); nameView.maxLines = 1; nameView.ellipsize = TextUtils.TruncateAt.END; addView(nameView, LayoutParams(WRAP, WRAP))
-        if (sub.isNotEmpty()) { subView = text(ctx, sub, 14f, if (bad) Pal.DANGER else Pal.FAINT).apply { maxLines = 1 }; addView(subView, LayoutParams(WRAP, WRAP).apply { leftMargin = ctx.px(8f) }) }
-    }
-    fun maxChipWidth(px: Int) { limit = px; nameView.maxWidth = Math.max(context.px(60f), px - context.px(80f)) }
-    /** the name gives way, so the status text and the remove button always fit inside the chip */
-    override fun onMeasure(w: Int, h: Int) {
-        val sv = subView
-        if (limit > 0 && sv != null) {
-            sv.measure(MeasureSpec.makeMeasureSpec(0, MeasureSpec.UNSPECIFIED), MeasureSpec.makeMeasureSpec(0, MeasureSpec.UNSPECIFIED))
-            val hasX = childCount > 3; val reserve = context.px(26f + 26f + 8f) + sv.measuredWidth + (if (hasX) context.px(32f) else 0)
-            val room = if (MeasureSpec.getMode(w) == MeasureSpec.UNSPECIFIED) limit else Math.min(limit, MeasureSpec.getSize(w))      // never wider than the space it is given
-            nameView.maxWidth = Math.max(context.px(48f), room - reserve)
-        }
-        super.onMeasure(w, h)
-    }
 }
 
 /** clips its child and fades the top edge (the live "thinking" window): transparent 0, opaque 30%..82%, 35% at the bottom */
@@ -191,21 +165,17 @@ class AnswerView(ctx: Context) : LinearLayout(ctx) {
 }
 
 class UserRow(ctx: Context, private val act: RowActions) : LinearLayout(ctx) {
-    private val chipHolder = FrameLayout(ctx); private val bubble = text(ctx, "", 16f, Pal.TEXT); private val meta = LinearLayout(ctx)
+    private val bubble = text(ctx, "", 16f, Pal.TEXT); private val meta = LinearLayout(ctx)
     init {
         orientation = VERTICAL; gravity = Gravity.END
-        addView(chipHolder, LayoutParams(WRAP, WRAP).apply { bottomMargin = ctx.px(6f) })
         bubble.background = GradientDrawable().apply { setColor(Pal.S2); val a = ctx.fdp(22f); val b = ctx.fdp(6f); cornerRadii = floatArrayOf(a, a, a, a, b, b, a, a) }
         bubble.setPadding(ctx.px(16f), ctx.px(10f), ctx.px(16f), ctx.px(10f)); addView(bubble, LayoutParams(WRAP, WRAP))
         meta.orientation = HORIZONTAL; meta.gravity = Gravity.CENTER_VERTICAL; addView(meta, LayoutParams(WRAP, ctx.px(32f)).apply { topMargin = ctx.px(4f) })
     }
     fun bind(m: Msg, maxW: Int) {
-        var t = m.content; chipHolder.removeAllViews()
-        val f = Fmt.FILE_RE.find(t)
-        if (f != null) { val chip = FileChip(context, f.groupValues[1]); chip.maxChipWidth((maxW * 0.85f).toInt()); chip.pressFx(); chip.setOnClickListener { act.openFile(f.groupValues[1], f.groupValues[2]) }; chip.layoutParams = FrameLayout.LayoutParams(WRAP, WRAP); chipHolder.addView(chip); chipHolder.visibility = VISIBLE; t = t.substring(f.value.length) }
-        else chipHolder.visibility = GONE
-        bubble.maxWidth = (maxW * 0.85f).toInt(); bubble.text = t; bubble.visibility = if (t.isBlank()) GONE else VISIBLE
-        val shown = t.ifBlank { m.content }
+        val f = Fmt.FILE_RE.find(m.content); val t = if (f == null) m.content else m.content.substring(f.value.length).ifBlank { f.groupValues[1] }
+        bubble.maxWidth = (maxW * 0.85f).toInt(); bubble.text = t
+        val shown = t
         meta.removeAllViews()
         if (m.id != null) {
             meta.addView(actButton(context, "copy", "Copy") { b, ico -> act.copy(shown) { ico.setIcon("check"); ico.tint = Pal.TEXT; b.postDelayed({ ico.setIcon("copy"); ico.tint = Pal.FAINT }, 1400) } })
@@ -284,6 +254,19 @@ class SupportRow(ctx: Context, act: RowActions) : FrameLayout(ctx) {
     }
 }
 
+class HelpRow(ctx: Context, act: RowActions) : LinearLayout(ctx) {
+    init {
+        orientation = VERTICAL; setPadding(ctx.px(2f), ctx.px(4f), 0, 0)
+        addView(text(ctx, "Commands", 16.5f, Pal.TEXT, weight = 600, lh = 1.35f))
+        addView(text(ctx, "Type / at the start of a message to use one. Tap one to start it.", 14.5f, Pal.MUTED, lh = 1.45f), LayoutParams(MATCH, WRAP).apply { topMargin = ctx.px(4f); bottomMargin = ctx.px(10f) })
+        for (c in Commands.all) {
+            val row = LinearLayout(ctx).apply { orientation = VERTICAL; setPadding(ctx.px(14f), ctx.px(11f), ctx.px(14f), ctx.px(11f)); background = box(Pal.S1, 14f, ctx); isClickable = true; pressFx(); setOnClickListener { act.pickCmd(c) } }
+            row.addView(text(ctx, "/" + c.name, 15f, Pal.TEXT, weight = 600, lh = 1.35f)); row.addView(text(ctx, c.hint, 13.5f, Pal.MUTED, lh = 1.45f), LayoutParams(MATCH, WRAP).apply { topMargin = ctx.px(2f) })
+            addView(row, LayoutParams(MATCH, WRAP).apply { topMargin = ctx.px(6f) })
+        }
+    }
+}
+
 /** the message list: recycles rows, stays pinned to the newest text while a reply is written, lets you scroll up freely */
 class MsgListView(ctx: Context) : ListView(ctx) {
     var pinned = true
@@ -318,14 +301,15 @@ class MsgAdapter(private val ctx: Context, private val act: RowActions) : BaseAd
     override fun getCount() = items.size
     override fun getItem(i: Int): Any = items[i]
     override fun getItemId(i: Int): Long = System.identityHashCode(items[i]).toLong()
-    override fun getViewTypeCount() = 4
-    override fun getItemViewType(i: Int) = when (items[i].role) { "user" -> 0; "assistant" -> 1; "support" -> 2; else -> 3 }
+    override fun getViewTypeCount() = 5
+    override fun getItemViewType(i: Int) = when (items[i].role) { "user" -> 0; "assistant" -> 1; "support" -> 2; "help" -> 4; else -> 3 }
     override fun getView(i: Int, cv: View?, parent: ViewGroup): View {
-        val m = items[i]; val side = Math.max(ctx.px(16f), (parent.width - ctx.px(740f)) / 2); val lastReal = items.indexOfLast { it.role != "support" }
+        val m = items[i]; val side = Math.max(ctx.px(16f), (parent.width - ctx.px(740f)) / 2); val lastReal = items.indexOfLast { it.role != "support" && it.role != "help" }
         val v: View = when (getItemViewType(i)) {
             0 -> (cv as? UserRow ?: UserRow(ctx, act)).also { it.bind(m, parent.width - side * 2) }
             1 -> (cv as? AssistRow ?: AssistRow(ctx, act)).also { it.bind(m, i == lastReal) }
             2 -> (cv as? SupportRow ?: SupportRow(ctx, act))
+            4 -> (cv as? HelpRow ?: HelpRow(ctx, act))
             else -> cv ?: SkelRow(ctx)
         }
         v.setPadding(side, 0, side, ctx.px(if (m.role == "support") 16f else 22f))

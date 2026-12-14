@@ -634,27 +634,6 @@ def check_link(access_token: str, url: str) -> str:
     except Exception:
         return "BLOCK"
 
-@app.api(name="count_tokens", concurrency_limit=8, time_limit=30)
-def count_tokens(access_token: str, chat_id: str, text: str, used: int = -1) -> str:
-    """Count the tokens of an attached text file and how many tokens it may use in this chat. Returns JSON {tokens, allowed} or {error}."""
-    try:
-        uid = user_from_token(access_token)
-        if len(text) > 400_000: return json.dumps({"error": "That file is too big."})
-        used = int(used)
-        if used < 0:                                           # the page didn't say: read it from the database
-            used = 0
-            if chat_id:
-                rows = db("GET", "chats", {"id": f"eq.{chat_id}", "user_id": f"eq.{uid}", "select": "context_tokens"})
-                used = int((rows[0].get("context_tokens") if rows else 0) or 0)
-        n = len(tok(text, add_special_tokens=False)["input_ids"])
-        allowed = max(0, CTX - MAX_REPLY - used - 200)       # 200 = system prompt, chat template and the user's own question
-        return json.dumps({"tokens": n, "allowed": allowed})
-    except PermissionError:
-        return json.dumps({"error": "Please sign in again."})
-    except Exception as e:
-        print("count_tokens error:", repr(e), flush=True)
-        return json.dumps({"error": "Couldn't read that file."})
-
 STOP = {}
 @app.api(name="stop", concurrency_limit=8, time_limit=15)
 def stop(access_token: str, chat_id: str) -> str:
@@ -683,10 +662,9 @@ def crop_avatar(access_token: str, b64: str, x: float, y: float, size: float) ->
         return "ERR Couldn't read this image."
 
 # ---------------------------------------------------------------- speech to text (faster-whisper on the CPU). Audio is decoded in memory and never stored.
-STT = {"model": None, "file": None, "err": None}; STT_LOCK = threading.Lock(); STT_HITS = collections.defaultdict(collections.deque); STT_PART_HITS = collections.defaultdict(collections.deque)
+STT = {"model": None, "err": None}; STT_LOCK = threading.Lock(); STT_HITS = collections.defaultdict(collections.deque); STT_PART_HITS = collections.defaultdict(collections.deque)
 def _stt_load():
-    """two models: a small, quick one for dictation and Live talk (about 2.5x faster than small.en, on a 6 s clip: 0.85 s vs 2.1 s on 2 threads, same words),
-    and small.en for audio files, where songs and long recordings need the better ear. Threads follow the CPUs the Space really has."""
+    """a small, quick model for web dictation and Live talk (about 2.5x faster than small.en, on a 6 s clip: 0.85 s vs 2.1 s on 2 threads, same words). Threads follow the CPUs the Space really has."""
     try:
         from faster_whisper import WhisperModel
         import numpy as np
@@ -694,9 +672,6 @@ def _stt_load():
         STT["model"] = WhisperModel(os.environ.get("XENON_STT_FAST", "base.en"), device="cpu", compute_type="int8", cpu_threads=th)
         list(STT["model"].transcribe(np.zeros(16000, dtype=np.float32), language="en", beam_size=1, vad_filter=False)[0])        # warm-up run
         print(f"speech-to-text (fast) ready in {time.perf_counter() - t0:.0f}s", flush=True)
-        STT["file"] = WhisperModel(os.environ.get("XENON_STT", "small.en"), device="cpu", compute_type="int8", cpu_threads=th)
-        list(STT["file"].transcribe(np.zeros(16000, dtype=np.float32), language="en", beam_size=1, vad_filter=False)[0])
-        print(f"speech-to-text (files) ready in {time.perf_counter() - t0:.0f}s", flush=True)
     except Exception as e:
         STT["err"] = repr(e)[:200]; print("speech-to-text unavailable:", STT["err"], flush=True)
 threading.Thread(target=_stt_load, daemon=True).start()
@@ -747,11 +722,8 @@ def transcribe(access_token: str, b64: str, mode: str = "dictation") -> str:
         audio = np.frombuffer(w.readframes(n), dtype=np.int16).astype(np.float32) / 32768.0
         with STT_LOCK:
             t0 = time.perf_counter()
-            # dictation: skip silence (voice activity filter). audio FILES (songs, interviews, music with a singer): no filter, so sung words are not thrown away as "not speech"
-            segs, _ = (STT["file"] if mode == "file" and STT["file"] is not None else STT["model"]).transcribe(audio, language="en", beam_size=1, vad_filter=(mode != "file"), condition_on_previous_text=False, temperature=0.0)
-            segs = [sg for sg in segs if not (mode == "file" and sg.no_speech_prob > 0.6 and sg.avg_logprob < -0.7)]        # no-filter mode: still drop what the model itself says is probably not speech
+            segs, _ = STT["model"].transcribe(audio, language="en", beam_size=1, vad_filter=True, condition_on_previous_text=False, temperature=0.0)
             text = _clean_stt(" ".join(sg.text.strip() for sg in segs))
-            if mode == "file" and n / 16000 > 4 and len(text.split()) < 2: text = ""                                       # a long audio that yields one stray word is music or noise
         print(f"stt: {n / 16000:.1f}s of audio in {time.perf_counter() - t0:.1f}s", flush=True)
         return json.dumps({"text": text})
     except Exception as e:

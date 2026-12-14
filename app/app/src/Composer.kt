@@ -63,15 +63,15 @@ object Rate {
     fun release(v: View) { if (owner !== v) return; owner = null; try { val w = win(v) ?: return; val a = w.attributes; if (a.preferredDisplayModeId != 0) { a.preferredDisplayModeId = 0; w.attributes = a } } catch (_: Throwable) {} }
 }
 
-/** the message box: text, attachment chip, "editing" strip, tools row (+, send/mic/stop) and the recording bar. The model picker lives in the top bar. */
+/** the message box: text, "editing" strip, tools row (+, send/mic/stop) and the recording bar. The model picker lives in the top bar. */
 private const val TOOL_STROKE = 2f
 
 class Composer(ctx: Context) : FrameLayout(ctx) {
     val input = CssEdit(ctx); val send: FrameLayout; val plus: FrameLayout; val talk: FrameLayout
-    private val sendIco: Ico; private val upIco: Ico; private val plusIco: Ico; private var morphAt = 0f; private var morphAnim: ValueAnimator? = null; private val col = LinearLayout(ctx); private val attach = LinearLayout(ctx); private val editRow = LinearLayout(ctx); private val tools = LinearLayout(ctx)
+    private val sendIco: Ico; private val upIco: Ico; private val plusIco: Ico; private var morphAt = 0f; private var morphAnim: ValueAnimator? = null; private val col = LinearLayout(ctx); private val editRow = LinearLayout(ctx); private val tools = LinearLayout(ctx)
     private val recBar = LinearLayout(ctx); val wave = WaveView(ctx); private val recTime = text(ctx, "0:00", 14f, Pal.MUTED); private val recLabel = text(ctx, "", 14f, Pal.MUTED); private val recDot = Dot(ctx)
     val recDone: FrameLayout; val recCancel: FrameLayout
-    var onSend: () -> Unit = {}; var onMic: () -> Unit = {}; var onTalk: () -> Unit = {}; var onStop: () -> Unit = {}; var onTextChanged: () -> Unit = {}; var onEditCancel: () -> Unit = {}; var onChipRemove: () -> Unit = {}
+    var onSend: () -> Unit = {}; var onMic: () -> Unit = {}; var onTalk: () -> Unit = {}; var onStop: () -> Unit = {}; var onTextChanged: () -> Unit = {}; var onEditCancel: () -> Unit = {}
     var recording = false; private set; private var generating = false; private var stroke = 0; private var tintAnim: ValueAnimator? = null; private var sendOn = false; private var micMode = false
     init {
         setPadding(ctx.px(9f), ctx.px(9f), ctx.px(9f), ctx.px(9f)); paintCard(Pal.LINE_HI)
@@ -81,7 +81,6 @@ class Composer(ctx: Context) : FrameLayout(ctx) {
         editRow.addView(text(ctx, "Editing message", 14f, Pal.MUTED), LinearLayout.LayoutParams(0, WRAP, 1f).apply { rightMargin = ctx.px(8f) })
         editRow.addView(chipX { onEditCancel() }, LinearLayout.LayoutParams(ctx.px(24f), ctx.px(24f)))
         col.addView(editRow, LinearLayout.LayoutParams(MATCH, WRAP).apply { setMargins(ctx.px(2f), 0, ctx.px(2f), ctx.px(6f)) })
-        attach.orientation = LinearLayout.HORIZONTAL; attach.visibility = GONE; attach.setPadding(ctx.px(2f), ctx.px(2f), ctx.px(2f), ctx.px(6f)); col.addView(attach, LinearLayout.LayoutParams(MATCH, WRAP))
         input.css(16f, 1.5f); input.placeholder("Message"); input.setHintTextColor(Pal.FAINT); input.highlightColor = Pal.SEL
         input.setPadding(ctx.px(10f), ctx.px(8f), ctx.px(10f), ctx.px(4f)); input.maxHeight = ctx.px(220f); input.minHeight = ctx.px(36f); input.gravity = Gravity.TOP
         input.inputType = android.text.InputType.TYPE_CLASS_TEXT or android.text.InputType.TYPE_TEXT_FLAG_MULTI_LINE or android.text.InputType.TYPE_TEXT_FLAG_CAP_SENTENCES
@@ -115,10 +114,10 @@ class Composer(ctx: Context) : FrameLayout(ctx) {
     private fun tool(c: Context, icon: String, label: String): FrameLayout = roundIcon(c, icon, 36, 20, Pal.TEXT, Color.TRANSPARENT, Pal.S1, TOOL_STROKE).apply { contentDescription = label }
     /** the "+" button sits one step lighter (S2) while its menu is open */
     fun plusOpen(open: Boolean) { plus.background = box(if (open) Pal.S2 else Pal.S1, 999f, context) }
-    /** the send button is also the microphone: with nothing typed or attached it shows a mic and starts dictation, once there is something to send it turns into the arrow */
+    /** the send button is also the microphone: with nothing typed it shows a mic and starts dictation, once there is something to send it turns into the arrow */
     fun setSendEnabled(on: Boolean) {
         val was = sendOn; val wasMic = micMode; sendOn = on || generating
-        micMode = !sendOn && !generating && attach.visibility == GONE && editRow.visibility == GONE && !recording
+        micMode = !sendOn && !generating && editRow.visibility == GONE && !recording
         send.isEnabled = sendOn || micMode; send.animate().alpha(if (sendOn || micMode) 1f else 0.18f).setDuration(Motion.CHANGE).setInterpolator(Motion.CURVE).start()
         if (!generating) morphTo(if (micMode) 0f else 1f, micMode != wasMic && isLaidOut)
         send.contentDescription = if (generating) "Stop" else if (micMode) "Dictate" else "Send"
@@ -142,15 +141,6 @@ class Composer(ctx: Context) : FrameLayout(ctx) {
         upIco.alpha = ((f - 0.25f) / 0.75f).coerceIn(0f, 1f); val us = 0.55f + 0.45f * f; upIco.scaleX = us; upIco.scaleY = us; upIco.rotation = -90f * (1f - f)
     }
     fun showEdit(on: Boolean) { val was = editRow.visibility == VISIBLE; editRow.visibility = if (on) VISIBLE else GONE; if (on && !was) Motion.fadeIn(editRow) }        // fade only: sliding it would move the text under your finger
-    private var chip = ""
-    fun chipName() = chip
-    fun showChip(name: String, sub: String, bad: Boolean = false) {
-        chip = name; attach.removeAllViews(); val chip = FileChip(context, name, sub, bad); chip.maxChipWidth(context.resources.displayMetrics.widthPixels - context.px(60f))
-        attach.addView(chip, LinearLayout.LayoutParams(WRAP, WRAP)); val x = chipX { onChipRemove() }
-        chip.addView(x, LinearLayout.LayoutParams(context.px(24f), context.px(24f)).apply { leftMargin = context.px(8f); rightMargin = -context.px(4f) })
-        if (attach.visibility != VISIBLE) { attach.visibility = VISIBLE; Motion.fadeIn(attach) }
-    }
-    fun clearChip() { chip = ""; attach.removeAllViews(); attach.visibility = GONE }
     fun setText(s: String) { input.setText(s); input.setSelection(input.text.length) }
     fun text(): String = input.text.toString()
 

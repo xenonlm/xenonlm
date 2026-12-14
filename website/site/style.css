@@ -93,10 +93,6 @@ input::placeholder, textarea::placeholder { color: var(--faint); }
 .msg { max-width: 740px; margin: 0 auto 22px; }
 .msg.user { display: flex; flex-direction: column; align-items: flex-end; }
 .msg.user .bubble { max-width: 85%; background: var(--s2); padding: 10px 16px; border-radius: 22px 22px 6px 22px; }
-.file-chip { display: inline-flex; align-items: center; gap: 8px; max-width: 85%; background: var(--s1); border: 1px solid var(--line); border-radius: 14px; padding: 8px 12px; margin-bottom: 6px; font-size: 14px; }
-.file-chip svg { width: 18px; height: 18px; color: var(--muted); }
-.file-chip .name { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
-.file-chip small { color: var(--faint); white-space: nowrap; }
 .text { white-space: pre-wrap; overflow-wrap: anywhere; }
 .text code { background: var(--s2); padding: 1px 7px; border-radius: 7px; font-size: .92em; }
 .text pre code { background: none; padding: 0; border-radius: 0; font-size: inherit; }   /* the inline-code pill must not paint every line of a code block */
@@ -139,10 +135,6 @@ input::placeholder, textarea::placeholder { color: var(--faint); }
 .tool-btn, .send, .rec-x { width: 36px; height: 36px; border-radius: 50%; border: 0; background: var(--s1); color: var(--text); cursor: pointer; display: grid; place-items: center; flex: none; }
 .tool-btn svg, .send svg, .rec-x svg { width: 20px; height: 20px; stroke-width: 2; }
 .send:disabled { opacity: .18; cursor: default; }
-.attach-row { display: flex; flex-wrap: wrap; gap: 6px; padding: 2px 2px 6px; }
-.attach-row .file-chip { margin: 0; max-width: 100%; }
-.attach-row .file-chip.bad { border-color: rgba(255, 90, 95, .4); }
-.attach-row .file-chip.bad small { color: var(--danger); }
 .chip-x { width: 24px; height: 24px; border-radius: 50%; border: 0; background: var(--s3); color: var(--muted); cursor: pointer; display: grid; place-items: center; margin-right: -4px; }
 .chip-x svg { width: 13px; height: 13px; stroke-width: 2.4; }
 
@@ -416,7 +408,7 @@ button, a, input, textarea, .composer, .switch, .switch::after, .side-more svg, 
 }
 button:active:not(:disabled), a:active { opacity: .6; transition-duration: 0s; }
 
-.menu, .sheet, .page[open], .toast, .net-banner, .full-banner, .edit-row, .attach-row, .rec-bar, .msg.enter, .support-note.enter, .messages.swap,
+.menu, .sheet, .page[open], .toast, .net-banner, .full-banner, .edit-row, .rec-bar, .msg.enter, .support-note.enter, .messages.swap,
 .think.open .think-wrap, .think.live .think-wrap, #auth, #app { animation: arrive var(--t-arrive) var(--curve); }
 .sheet::backdrop { animation: fade var(--t-arrive) var(--curve); }
 

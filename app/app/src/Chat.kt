@@ -21,11 +21,9 @@ import android.widget.TextView
 import org.json.JSONArray
 import org.json.JSONObject
 import java.io.ByteArrayOutputStream
-import java.io.File
 
 /** what the screens need from the phone itself */
 interface Platform {
-    fun pickFile(accept: Array<String>, cb: (File?) -> Unit)
     fun saveFile(name: String, mime: String, cb: (android.net.Uri?) -> Unit)
     fun pickImage(cb: (Uri?) -> Unit)
     fun openUrl(url: String)
@@ -115,7 +113,7 @@ class MainView(private val ctx: Context, private val pf: Platform) : Shell(ctx),
 
     private fun wire() {
         composer.onSend = { send() }; composer.onStop = { stopGen() }; composer.onTextChanged = { syncSend(); slash(); if (App.editing == null) { draftT?.let { removeCallbacks(it) }; val id = App.chatId; val t = composer.text(); draftT = Runnable { Cache.saveDraft(id, t) }; postDelayed(draftT, 300) } }
-        composer.onEditCancel = { stopEdit() }; composer.onChipRemove = { clearFile(); syncSend() }
+        composer.onEditCancel = { stopEdit() }
         composer.plus.setOnClickListener { plusMenu() }; modelBtn.setOnClickListener { modelMenu() }
         composer.onMic = { startRec() }; composer.onTalk = { Toaster.show("Live talk isn't available yet") }; composer.recDone.setOnClickListener { finishRec(true) }; composer.recCancel.setOnClickListener { finishRec(false) }
         composer.wave.source = { dict?.rec?.levels }
@@ -175,18 +173,18 @@ class MainView(private val ctx: Context, private val pf: Platform) : Shell(ctx),
         App.chat(App.chatId)?.status = if (full) "full" else "active"
     }
     private fun dropFailed() { val m = Live.msg; if (m != null && Live.error != null) { App.messages.remove(m); Live.clear() } }
-    private fun removeSupport() { App.messages.removeAll { it.role == "support" } }
+    private fun removeSupport() { App.messages.removeAll { it.role == "support" || it.role == "help" } }
     override fun newChat() {
         hush(); if (composer.recording) finishRec(false)
         dropFailed(); removeSupport(); if (App.editing != null) stopEdit()
-        App.chatId = null; App.messages = ArrayList(); clearFile(); refreshList(); setFull(false); sidebar.render(); close(); restoreDraft(); list.toBottom(); Motion.arrive(list)
+        App.chatId = null; App.messages = ArrayList(); refreshList(); setFull(false); sidebar.render(); close(); restoreDraft(); list.toBottom(); Motion.arrive(list)
     }
     override fun open(id: String) { close(); openChat(id) }
     private fun openChat(id: String) {
         if (App.busy) { close(); Toaster.show("Xenon is still replying"); return }
         hush(); if (composer.recording) finishRec(false)
         dropFailed(); removeSupport(); if (App.editing != null) stopEdit()
-        App.chatId = id; clearFile(); close(); sidebar.render(); restoreDraft(); setFull(App.chat(id)?.status == "full")
+        App.chatId = id; close(); sidebar.render(); restoreDraft(); setFull(App.chat(id)?.status == "full")
         App.messages = arrayListOf(Msg(null, "skel", "")); refreshList(); list.toBottom(); Motion.arrive(list)
         Bg.run({ Cache.messages(id) }) { r ->
             if (App.chatId != id) return@run
@@ -221,8 +219,8 @@ class MainView(private val ctx: Context, private val pf: Platform) : Shell(ctx),
 
     // ================================================================ composer
     private fun syncSend() {
-        val t = composer.text().trim(); val f = App.file
-        composer.setSendEnabled(when { App.generating -> true; App.editing != null -> !App.busy && (t.isNotEmpty() || App.editPrefix.isNotEmpty()); else -> !App.busy && (t.isNotEmpty() || f != null) && (f == null || f.ok) })
+        val t = composer.text().trim()
+        composer.setSendEnabled(when { App.generating -> true; App.editing != null -> !App.busy && (t.isNotEmpty() || App.editPrefix.isNotEmpty()); else -> !App.busy && t.isNotEmpty() })
     }
     private fun setGenerating(v: Boolean) { App.generating = v; App.stopping = false; composer.setGenerating(v); syncSend(); pf.generating(v)
         caretAnim?.cancel(); caretAnim = if (v) Motion.pulse { lv -> Caret.level = lv; liveRow()?.tick() } else null }
@@ -231,7 +229,6 @@ class MainView(private val ctx: Context, private val pf: Platform) : Shell(ctx),
     // ---- "+" menu, model menu
     private fun plusMenu() {
         val items = ArrayList<MenuItem>()
-        if (App.editing == null) items.add(MenuItem("Upload a file", "file") { chooseFile() })
         items.add(MenuItem("Web search", "globe", kind = "switch", on = false, closeOnTap = false, dim = true) { Toaster.show("Web search isn't available yet") })
         if (items.isNotEmpty()) { composer.plusOpen(true); Pop.show(composer.plus, items, above = true, minDp = 250, onClose = { composer.plusOpen(false) }) }
     }
@@ -272,24 +269,6 @@ class MainView(private val ctx: Context, private val pf: Platform) : Shell(ctx),
         modelOpen(true); Pop.show(modelBtn, items, above = false, minDp = 190, gapDp = 6f, center = true, onClose = { modelOpen(false) })
     }
 
-    // ---- files
-    private fun chooseFile() {
-        pf.pickFile(Files.ACCEPT) { f ->
-            if (f == null) return@pickFile
-            val audio = Files.AUDIO_EXT.matches(f.name)
-            if (audio && !Stt.ready(ctx)) return@pickFile Dialogs.sttSetup { readFile(f, true) }
-            readFile(f, audio)
-        }
-    }
-    private fun readFile(f: java.io.File, audio: Boolean) {
-            composer.showChip(f.name, if (audio) "Listening…" else "Reading…"); App.file = null; syncSend()
-            val used = App.chat(App.chatId)?.contextTokens ?: 0; val name = f.name; var shown = -1
-            Bg.run({ Files.read(f, App.chatId, used) { p -> val q = (p * 20).toInt() * 5; if (q != shown && App.file == null && composer.chipName() == name) { shown = q; composer.showChip(name, "Listening… $q%") } } }) { r ->
-                r.onSuccess { a -> App.file = a; composer.showChip(a.name, if (a.ok) "${Fmt.tokens(a.tokens)} tokens" else "Too long: ${Fmt.tokens(a.tokens)} / ${Fmt.tokens(a.allowed)} tokens", !a.ok) }
-                 .onFailure { clearFile(); Toaster.show(it.message ?: "Couldn't read that file") }
-                syncSend()
-            }
-    }
     private fun slash() {
         val t = composer.text()
         if (App.editing != null || !t.startsWith("/")) return palette.hide()
@@ -309,7 +288,7 @@ class MainView(private val ctx: Context, private val pf: Platform) : Shell(ctx),
                 composer.setText(""); hideKeyboard()
                 Dialogs.confirm("Clear this chat?", "Every message in \u201C${chat.title}\u201D is removed for good. The chat stays in your list.", "Clear") { clearChat(cid) }
             }
-            "help" -> { composer.setText(""); hideKeyboard(); Dialogs.commands { k -> composer.setText("/" + k.name + if (k.takesArg) " " else ""); composer.input.requestFocus() } }
+            "help" -> { composer.setText(""); hideKeyboard(); removeSupport(); val h = Msg(null, "help", ""); App.messages.add(h); adapter.enterMsgs.add(h); refreshList(); list.toBottom() }
         }
     }
     private fun exportChat(cid: String, title: String) {
@@ -332,7 +311,6 @@ class MainView(private val ctx: Context, private val pf: Platform) : Shell(ctx),
             if (App.chatId == cid) { App.messages = ArrayList(); Cache.saveMessages(cid, App.messages); setFull(false); refreshList(); Motion.arrive(list) }
         }
     }
-    private fun clearFile() { App.file = null; composer.clearChip() }
 
     // ---- voice
     /** wakes the speech models while you are still speaking (at most once every 90 s), so the first transcript is not the slow one */
@@ -442,17 +420,17 @@ class MainView(private val ctx: Context, private val pf: Platform) : Shell(ctx),
         val text = composer.text().trim()
         if (App.editing != null) { if ((text.isNotEmpty() || App.editPrefix.isNotEmpty()) && !App.busy) submitEdit(text); return }
         Commands.parse(text)?.let { (c, arg) -> runCmd(c, arg); return }
-        val f = App.file; if ((text.isEmpty() && f == null) || App.busy || (f != null && !f.ok)) return
+        if (text.isEmpty() || App.busy) return
         if (text.isNotEmpty() && langOk != text) {                                       // first find out what language it is: he only reads English, other languages are translated on the phone
             Tr.detect(text) { l -> if (l != "en" && !Tr.supported(l)) Toaster.show("Xenon can't read that language yet. Please write in English.") else { langOk = text; send() } }
             return
         }
         langOk = null
-        val content = ((if (f != null) "[File: ${f.name}]\n${f.text}\n[End of file]\n\n" else "") + text).trim()
+        val content = text
         App.busy = true; dropFailed(); removeSupport(); val tmp = Msg(null, "user", content); hideKeyboard()
-        composer.setText(""); clearFile(); Cache.saveDraft(App.chatId, ""); syncSend()
+        composer.setText(""); Cache.saveDraft(App.chatId, ""); syncSend()
         App.messages.add(tmp); adapter.enterMsgs.add(tmp); refreshList(); list.toBottom()
-        val title = Fmt.shortTitle(text.ifEmpty { f?.name ?: "New chat" }); val model = currentModel().optString("id", "xenon-lite"); val hadChat = App.chatId
+        val title = Fmt.shortTitle(text); val model = currentModel().optString("id", "xenon-lite"); val hadChat = App.chatId
         stream(false, {
             var cid = hadChat
             if (cid == null) { val c = Api.newChat(title, "xenon-lite"); cid = c.id; Bg.ui { App.chats.add(0, c); App.chatId = c.id; sidebar.render() } }
@@ -467,7 +445,7 @@ class MainView(private val ctx: Context, private val pf: Platform) : Shell(ctx),
     override fun regenerate() = regenerate0()
     private fun history(skip: Msg): String {
         val withSearch = App.messages.filter { it !== skip && it.role == "assistant" && it.search != null }.takeLast(2).toSet(); val a = JSONArray()
-        for (x in App.messages) { if (x === skip || x.content.isEmpty() || x.role == "support" || x.role == "skel") continue
+        for (x in App.messages) { if (x === skip || x.content.isEmpty() || x.role == "support" || x.role == "help" || x.role == "skel") continue
             val o = jsonOf("role" to x.role, "content" to (if (x.role == "user") x.en ?: x.content else x.content))
             if (x in withSearch) { val s = x.search!!; val res = JSONArray(); val rr = s.optJSONArray("results"); if (rr != null) for (i in 0 until rr.length()) { val r = rr.getJSONObject(i); res.put(jsonOf("domain" to r.opt("domain"), "title" to r.opt("title"), "snippet" to r.opt("snippet"), "url" to r.opt("url"))) }
                 o.put("search", jsonOf("query" to s.opt("query"), "results" to res, "sources" to (s.optJSONArray("sources") ?: JSONArray()))) }
@@ -530,13 +508,12 @@ class MainView(private val ctx: Context, private val pf: Platform) : Shell(ctx),
     // ---- editing
     override fun edit(m: Msg) {
         if (App.busy) return; val f = Fmt.FILE_RE.find(m.content)
-        App.editing = m; App.editPrefix = f?.value ?: ""; clearFile()
+        App.editing = m; App.editPrefix = f?.value ?: ""
         composer.setText(m.content.substring(App.editPrefix.length)); composer.showEdit(true)                          // text first, so the box takes its final shape in one layout pass
-        if (f != null) { composer.showChip(f.groupValues[1], "attached"); composer.onChipRemove = { App.editPrefix = ""; clearFile(); syncSend() } }
         composer.input.requestFocus(); syncSend()
         composer.input.post { (ctx.getSystemService(Context.INPUT_METHOD_SERVICE) as android.view.inputmethod.InputMethodManager).showSoftInput(composer.input, 0) }      // the keyboard comes after the box has settled, not during it
     }
-    private fun stopEdit() { App.editing = null; App.editPrefix = ""; clearFile(); composer.showEdit(false); composer.onChipRemove = { clearFile(); syncSend() }; composer.setText(""); syncSend() }
+    private fun stopEdit() { App.editing = null; App.editPrefix = ""; composer.showEdit(false); composer.setText(""); syncSend() }
     private fun submitEdit(text: String) {
         val m = App.editing ?: return; val prefix = App.editPrefix; val content = (prefix + text).trim(); if (content.isEmpty()) return
         App.busy = true; syncSend(); stopEdit(); hideKeyboard()
@@ -552,7 +529,7 @@ class MainView(private val ctx: Context, private val pf: Platform) : Shell(ctx),
 
     // ================================================================ row actions
     override fun copy(text: String, done: () -> Unit) { (ctx.getSystemService(Context.CLIPBOARD_SERVICE) as ClipboardManager).setPrimaryClip(ClipData.newPlainText("Xenon", text)); done() }
-    override fun openFile(name: String, text: String) { hideKeyboard(); Dialogs.fileViewer(name, text) }
+    override fun pickCmd(c: Cmd) { composer.setText("/" + c.name + if (c.takesArg) " " else ""); composer.input.requestFocus(); (ctx.getSystemService(Context.INPUT_METHOD_SERVICE) as android.view.inputmethod.InputMethodManager).showSoftInput(composer.input, 0) }
     override fun openSource(r: JSONObject) {
         val url = r.optString("url"); if (!url.startsWith("https://", true)) return Toaster.show("Blocked: that link isn't secure")
         if (r.optBoolean("safe")) return pf.openUrl(url)

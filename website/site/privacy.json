@@ -1,41 +1,12 @@
 {
- "updated": "2026-11-27",
- "intro": "XenonLM (the \"Service\") displays no advertising, uses no analytics, tracking scripts or cookies, and does not sell user data or share it for marketing.",
  "sections": [
   {
-   "h": "Data stored",
+   "h": "",
    "p": [
-    "Account: email address, password (as a one-way hash only), and registration and last sign-in times, held by Supabase in Mumbai, India, until the account is deleted.",
-    "Sign-in sessions: for each device, a session token, IP address and browser type, held by Supabase until sign-out, session expiry or account deletion.",
-    "Profile: display name and picture, held by Supabase until changed or the account is deleted. The picture has a hard-to-guess public address without access control.",
-    "Chat content: chat titles, all messages and AI replies, attached file text, transcripts of sent audio, and any web search queries and results, held by Supabase until the chat or account is deleted.",
-    "Local storage on the device: the login session, chat list, recent messages, drafts and settings, held in the browser until sign-out.",
-    "Approximate location and time: with each message the app sends your local time and time zone, and your approximate place (country and city, derived from your connection by Cloudflare) so Xenon can answer things like the weather. It is used for that message only and is never stored or logged.",
-    "Transient processing: the AI server holds conversations in memory only and discards a chat's working memory within 20 minutes. Voice audio is transcribed in memory and never stored. The AI server logs errors and timings, never message text."
-   ]
-  },
-  {
-   "h": "Recipients",
-   "p": [
-    "Supabase hosts accounts, data and files; Hugging Face hosts the AI model and speech transcription; Cloudflare delivers the website. Tavily performs web search only when the user enables it (it is off by default) and receives only AI-generated search words; no email address or name is sent. These providers may keep ordinary request logs under their own policies. Chats are not used to train the AI model."
-   ]
-  },
-  {
-   "h": "Deletion and control",
-   "p": [
-    "A chat deleted from the chat menu is removed immediately. Deleting the account (Profile, then Delete account, with the password) removes the login, sessions, profile, picture, chats and messages. Provider backups or logs may briefly retain copies. Signing out clears the copy on that device."
-   ]
-  },
-  {
-   "h": "Security",
-   "p": [
-    "Data is transmitted over HTTPS, each account can access only its own records, and signing out requires the password. The Service is operated by an individual (the \"operator\"), who has technical access to the database but does not read users' chats."
-   ]
-  },
-  {
-   "h": "Terms of use",
-   "p": [
-    "The Service is free and provided \"as is\", without warranty. The AI model is small, may produce incorrect or incomplete output, and does not provide medical, legal, financial or psychological advice. The Service is not intended for children under 13."
+    "XenonLM stores the email address, password, display name and profile picture on your account, along with every chat you have.",
+    "XenonLM is able to open and see the chats that are stored on your account at any time.",
+    "Every message you send to Xenon also includes the local time on your device and your rough city.",
+    "Anything you delete in XenonLM is deleted permanently from our side, and no copies of it are kept."
    ]
   }
  ]

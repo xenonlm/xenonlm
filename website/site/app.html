@@ -116,17 +116,14 @@
             <button type="button" class="send" id="rec-done" aria-label="Done"><svg><use href="#i-check"/></svg></button>
           </div>
           <div id="edit-row" class="edit-row" hidden><svg><use href="#i-edit"/></svg><span>Editing message</span><button type="button" class="chip-x" id="edit-cancel" aria-label="Cancel edit"><svg><use href="#i-x"/></svg></button></div>
-          <div id="attach-row" class="attach-row" hidden></div>
           <textarea id="input" rows="1" placeholder="Message" maxlength="8000" aria-label="Message"></textarea>
           <div class="tools">
             <div class="plus-wrap">
               <button type="button" class="tool-btn" id="plus" aria-label="Add" aria-haspopup="menu" aria-expanded="false" title="Add"><svg><use href="#i-plus"/></svg></button>
               <div class="menu plus-menu" id="plus-menu" role="menu" hidden>
-                <button type="button" class="menu-item" id="m-file" role="menuitem"><svg><use href="#i-file"/></svg><span>Upload a file</span></button>
                 <button type="button" class="menu-item dim" id="m-web" role="menuitemcheckbox" aria-checked="false" aria-disabled="true"><svg><use href="#i-globe"/></svg><span>Web search</span><i class="switch"></i></button>
               </div>
             </div>
-            <input id="file" type="file" hidden accept=".txt,.md,.markdown,.csv,.tsv,.json,.jsonl,.xml,.html,.htm,.log,.yaml,.yml,.ini,.toml,.srt,.vtt,.pdf,.mp3,.wav,.m4a,.aac,.ogg,.oga,.opus,.flac,.weba,text/plain,text/markdown,text/csv,application/pdf,application/json,audio/*">
             <span class="grow"></span>
             <div class="morph" data-mode="mic">
               <button type="button" class="tool-btn talk" id="talk" aria-label="Live talk, not available yet" title="Live talk"><svg><use href="#i-wave"/></svg></button>

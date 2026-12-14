@@ -82,7 +82,7 @@ object Dialogs {
     fun dislike(done: (String) -> Unit) {
         val ctx = Host.act; val s = Sheet(360, bottom = true); var ok = false; var note = ""
         s.title("What went wrong?")
-        s.add(text(ctx, "Sent privately to the developer with this whole chat, so the problem can be fixed. Nobody else can see it.", 14f, Pal.MUTED, lh = 1.45f))
+        s.add(text(ctx, "Rating sends this whole chat, up to this reply, privately to the developer so the problem can be fixed. Once sent, it may not be deleted.", 14f, Pal.MUTED, lh = 1.45f))
         val et = field(ctx, "Wrong answer, off topic, too long…", multiline = true); et.filters = arrayOf(android.text.InputFilter.LengthFilter(1000)); et.minHeight = ctx.px(104f); et.gravity = Gravity.TOP; s.add(et)
         val save = button(ctx, "Save", "primary"); val no = button(ctx, "Cancel", "ghost")
         for (b in listOf(save, no)) b.setPadding(ctx.px(21f), ctx.px(15f), ctx.px(21f), ctx.px(15f))
@@ -100,20 +100,8 @@ object Dialogs {
         no.setOnClickListener { s.close() }; go.setOnClickListener { s.close(); done() }
         s.show(); Motion.arrive(go, 70L); Motion.arrive(no, 110L)
     }
-    fun commands(pick: (Cmd) -> Unit) {
-        val ctx = Host.act; val s = Sheet(380, bottom = true); s.title("Commands")
-        s.add(text(ctx, "Type / at the start of a message to use one.", 14.5f, Pal.MUTED, lh = 1.45f))
-        var k = 0
-        for (c in Commands.all) {
-            val row = LinearLayout(ctx).apply { orientation = LinearLayout.VERTICAL; setPadding(ctx.px(14f), ctx.px(11f), ctx.px(14f), ctx.px(11f)); background = box(Pal.S1, 14f, ctx); isClickable = true; pressFx() }
-            row.addView(text(ctx, "/" + c.name, 15f, Pal.TEXT, weight = 600, lh = 1.35f)); row.addView(text(ctx, c.hint, 13.5f, Pal.MUTED, lh = 1.45f), lp(MATCH, WRAP).apply { topMargin = ctx.px(2f) })
-            row.setOnClickListener { s.close(); pick(c) }
-            s.add(row, if (k == 0) 4f else -8f); Motion.arrive(row, 50L + 35L * k++)
-        }
-        s.show()
-    }
     fun privacy() {
-        val ctx = Host.act; val pg = Page("Privacy policy"); val box = LinearLayout(ctx).apply { orientation = LinearLayout.VERTICAL; setPadding(ctx.px(20f), ctx.px(8f), ctx.px(20f), ctx.px(32f)) }
+        val ctx = Host.act; val pg = Page("Privacy"); val box = LinearLayout(ctx).apply { orientation = LinearLayout.VERTICAL; setPadding(ctx.px(20f), ctx.px(8f), ctx.px(20f), ctx.px(32f)) }
         pg.add(box)
         fun draw(raw: String): Boolean {
             val j = try { org.json.JSONObject(raw) } catch (_: Throwable) { return false }
@@ -145,7 +133,7 @@ object Dialogs {
     }
     fun sttSetup(ready: () -> Unit) {
         val ctx = Host.act; val s = Sheet(380, bottom = true); s.title("Speech to text on your phone")
-        val info = text(ctx, "Xenon turns your voice and audio files into text right on this phone, so the sound never leaves it. It needs a one-time ${Stt.SIZE_MB} MB download.", 14.5f, Pal.MUTED, lh = 1.5f)
+        val info = text(ctx, "Xenon turns your voice into text right on this phone, so the sound never leaves it. It needs a one-time ${Stt.SIZE_MB} MB download.", 14.5f, Pal.MUTED, lh = 1.5f)
         val bar = FrameLayout(ctx).apply { background = box(Pal.S3, 4f, ctx); visibility = View.GONE }; val fill = View(ctx).apply { background = box(Pal.TEXT, 4f, ctx) }; bar.addView(fill, FrameLayout.LayoutParams(0, MATCH))
         val go = button(ctx, "Download (${Stt.SIZE_MB} MB)", "primary"); val no = button(ctx, "Not now", "ghost")
         for (b in listOf(go, no)) b.setPadding(ctx.px(21f), ctx.px(15f), ctx.px(21f), ctx.px(15f))
@@ -204,31 +192,6 @@ object Dialogs {
         ub.setOnClickListener { if (cur?.optString("state") == "available") install() else check() }
         paint(cur); if (cur == null || cur?.optString("state") == "idle") check()
         val l: (JSONObject) -> Unit = { j -> cur = j; paint(j) }; Settings.listener = l; return l
-    }
-
-    // ---------------------------------------------------------------- the file viewer (tap a file in a message to read it here)
-    fun fileViewer(name: String, body: String) {
-        val ctx = Host.act; val layer = FrameLayout(ctx).apply { setBackgroundColor(Pal.BG); isClickable = true }
-        val chunks = ArrayList<String>(); var i = 0
-        while (i < body.length) { var e = Math.min(body.length, i + 1800); if (e < body.length) { val nl = body.lastIndexOf('\n', e); if (nl > i + 600) e = nl + 1 }; chunks.add(body.substring(i, e)); i = e }
-        val list = ListView(ctx).apply { divider = null; dividerHeight = 0; overScrollMode = View.OVER_SCROLL_NEVER; isVerticalScrollBarEnabled = false; setSelector(android.R.color.transparent) }
-        val top = LinearLayout(ctx).apply { orientation = LinearLayout.HORIZONTAL; gravity = Gravity.CENTER_VERTICAL; setBackgroundColor(Pal.BG) }
-        val back = roundIcon(ctx, "x", 40, 20, Pal.MUTED, Color.TRANSPARENT); top.addView(back, LinearLayout.LayoutParams(ctx.dp(40), ctx.dp(40)))
-        top.addView(text(ctx, name, 16f, Pal.TEXT, true).apply { maxLines = 1; ellipsize = TextUtils.TruncateAt.MIDDLE }, lp(0, WRAP, 1f).apply { leftMargin = ctx.dp(8) })
-        val cp = roundIcon(ctx, "copy", 40, 19, Pal.MUTED, Color.TRANSPARENT); top.addView(cp, LinearLayout.LayoutParams(ctx.dp(40), ctx.dp(40)))
-        val sep = View(ctx).apply { setBackgroundColor(Pal.LINE) }
-        val col = LinearLayout(ctx).apply { orientation = LinearLayout.VERTICAL }; col.addView(top, lp(MATCH, ctx.dp(52))); col.addView(sep, lp(MATCH, 1)); col.addView(list, lp(MATCH, 0, 1f))
-        layer.addView(col, FrameLayout.LayoutParams(MATCH, MATCH))
-        list.adapter = object : BaseAdapter() {
-            override fun getCount() = chunks.size; override fun getItem(p: Int) = chunks[p]; override fun getItemId(p: Int) = p.toLong()
-            override fun getView(p: Int, cv: View?, parent: ViewGroup): View = (cv as? TextView ?: text(ctx, "", 14.5f, Pal.TEXT).apply { lhAbs(14.5f, 21.75f) }).also { it.text = chunks[p]; it.setPadding(ctx.dp(16), if (p == 0) ctx.dp(14) else 0, ctx.dp(16), if (p == chunks.size - 1) ctx.dp(24) + Insets.bottom else 0) }
-        }
-        fun pad() { col.setPadding(Insets.left, Insets.top, Insets.right, 0) }; pad(); val cb: () -> Unit = { pad() }; Insets.listeners.add(cb)
-        var closing = false; lateinit var close: () -> Unit
-        close = { if (!closing) { closing = true; Back.remove(close); Insets.listeners.remove(cb); Host.root.removeView(layer) } }
-        back.setOnClickListener { close() }
-        cp.setOnClickListener { (ctx.getSystemService(Context.CLIPBOARD_SERVICE) as ClipboardManager).setPrimaryClip(ClipData.newPlainText("file", body)); Toaster.show("Copied") }
-        Host.root.addView(layer, FrameLayout.LayoutParams(MATCH, MATCH)); Motion.arrive(layer); Back.push(close)
     }
 
     // ---------------------------------------------------------------- photo cropper

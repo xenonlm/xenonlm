@@ -33,7 +33,6 @@ class MainActivity : Activity(), Platform {
     private var generating = false
     private var inForeground = false
     private var pendingChat: String? = null
-    private var fileCb: ((File?) -> Unit)? = null
     private var imageCb: ((Uri?) -> Unit)? = null
     private val prefs by lazy { getSharedPreferences("xenon", MODE_PRIVATE) }
 
@@ -119,7 +118,7 @@ class MainActivity : Activity(), Platform {
         pendingChat?.let { id -> pendingChat = null; v.openChatFromNotification(id) }
     }
     override fun signedOut() {
-        App.chats = ArrayList(); App.chatsLoaded = false; App.chatId = null; App.messages = ArrayList(); App.busy = false; App.generating = false; App.file = null; App.editing = null; App.name = "You"; App.avatarPath = null; Live.clear()
+        App.chats = ArrayList(); App.chatsLoaded = false; App.chatId = null; App.messages = ArrayList(); App.busy = false; App.generating = false; App.editing = null; App.name = "You"; App.avatarPath = null; Live.clear()
         if (generating) onGeneratingChanged(false); showAuth()
     }
 
@@ -128,9 +127,6 @@ class MainActivity : Activity(), Platform {
     override fun saveFile(name: String, mime: String, cb: (android.net.Uri?) -> Unit) {
         saveCb = cb; val i = Intent(Intent.ACTION_CREATE_DOCUMENT).addCategory(Intent.CATEGORY_OPENABLE).setType(mime).putExtra(Intent.EXTRA_TITLE, name)
         try { startActivityForResult(i, REQ_SAVE) } catch (e: ActivityNotFoundException) { saveCb = null; cb(null); Toaster.show("No app can save files here") }
-    }
-    override fun pickFile(accept: Array<String>, cb: (File?) -> Unit) {
-        fileCb = cb; val i = Intent(this, FilePickerActivity::class.java); i.putExtra("title", "Upload a file"); i.putExtra("accept", accept); startActivityForResult(i, REQ_FILE)
     }
     override fun pickImage(cb: (Uri?) -> Unit) {
         imageCb = cb; val i = Intent(Intent.ACTION_GET_CONTENT); i.type = "image/*"; i.addCategory(Intent.CATEGORY_OPENABLE)
@@ -176,7 +172,6 @@ class MainActivity : Activity(), Platform {
     @Deprecated("Deprecated in Java")
     override fun onActivityResult(requestCode: Int, resultCode: Int, data: Intent?) {
         when (requestCode) {
-            REQ_FILE -> { val cb = fileCb; fileCb = null; val path = if (resultCode == RESULT_OK) data?.data?.path else null; cb?.invoke(path?.let { File(it) }?.takeIf { it.exists() }) }
             REQ_SAVE -> { val cb = saveCb; saveCb = null; cb?.invoke(if (resultCode == RESULT_OK) data?.data else null) }
             REQ_IMG -> { val cb = imageCb; imageCb = null; cb?.invoke(if (resultCode == RESULT_OK) data?.data else null) }
             else -> @Suppress("DEPRECATION") super.onActivityResult(requestCode, resultCode, data)
@@ -208,5 +203,5 @@ class MainActivity : Activity(), Platform {
         prefs.edit().putBoolean("notifOffered", true).apply(); root.postDelayed({ if (inForeground) Dialogs.notifOffer { setNotif(true) } }, 700)
     }
 
-    companion object { private const val REQ_FILE = 11; private const val REQ_IMG = 12; private const val REQ_SAVE = 13; private const val REQ_NOTIF = 9 }
+    companion object { private const val REQ_IMG = 12; private const val REQ_SAVE = 13; private const val REQ_NOTIF = 9 }
 }
