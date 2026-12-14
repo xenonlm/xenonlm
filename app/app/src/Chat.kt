@@ -100,7 +100,7 @@ class MainView(private val ctx: Context, private val pf: Platform) : Shell(ctx),
         dock.viewTreeObserver.addOnGlobalLayoutListener { val h = dock.height + ctx.px(8f); if ((bottomSpacer.layoutParams?.height ?: 0) != h) { list.footerH = h; bottomSpacer.layoutParams = android.widget.AbsListView.LayoutParams(MATCH, h) } }
         Host.dockTop = { dock.height }
     }
-    private fun main_() { this.main = mainLayer; this.scrim = scrimView; this.side = sidebar; onOpenChange = { o -> if (o) sidebar.render(); if (o) Bars.push(Pal.DRAWER) else Bars.pop(Pal.DRAWER) }; onEnter = { sidebar.enter() } }
+    private fun main_() { this.main = mainLayer; this.scrim = scrimView; this.side = sidebar; onOpenChange = { o -> if (o) sidebar.render() else sidebar.endSelect(); if (o) Bars.push(Pal.DRAWER) else Bars.pop(Pal.DRAWER) }; onEnter = { sidebar.enter() } }
     private fun hideKeyboard() { (ctx.getSystemService(Context.INPUT_METHOD_SERVICE) as android.view.inputmethod.InputMethodManager).hideSoftInputFromWindow(windowToken, 0); composer.input.clearFocus() }
 
     private fun applyInsets() {
@@ -213,6 +213,13 @@ class MainView(private val ctx: Context, private val pf: Platform) : Shell(ctx),
             if (r.isFailure) return@run Toaster.show("Delete failed")
             App.chats.removeAll { it.id == c.id }; Cache.saveChats(App.chats); Cache.forgetChat(c.id); Feedback.forgetChat(c.id)
             if (App.chatId == c.id) newChat() else sidebar.render(); Toaster.show("Chat deleted")
+        }
+    }
+    override fun deletedMany(ids: List<String>, done: (Boolean) -> Unit) {
+        Bg.run({ Api.deleteChats(ids) }) { r ->
+            if (r.isFailure) { Toaster.show("Delete failed. Check your connection."); return@run done(false) }
+            val gone = ids.toSet(); App.chats.removeAll { it.id in gone }; Cache.saveChats(App.chats); for (id in ids) { Cache.forgetChat(id); Feedback.forgetChat(id) }
+            done(true); if (App.chatId in gone) newChat() else sidebar.render(); Toaster.show(if (ids.size == 1) "Chat deleted" else "${ids.size} chats deleted")
         }
     }
     private fun restoreDraft() { composer.setText(Cache.draft(App.chatId)); syncSend() }

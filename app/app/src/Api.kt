@@ -28,6 +28,7 @@ object Api {
     fun newChat(title: String, model: String): Chat = chatOf(JSONObject(rest("POST", "chats?select=id,title,status,updated_at,context_tokens", jsonOf("title" to title, "model" to model), single = true, returning = true).body))
     fun renameChat(id: String, title: String) { rest("PATCH", "chats?id=eq.${enc(id)}", jsonOf("title" to title)) }
     fun deleteChat(id: String) { rest("DELETE", "chats?id=eq.${enc(id)}") }
+    fun deleteChats(ids: List<String>) { val ok = ids.filter { it.matches(Regex("[A-Za-z0-9-]{1,64}")) }; for (part in ok.chunked(40)) rest("DELETE", "chats?id=in.(${part.joinToString(",")})") }
     fun messages(chatId: String): List<Msg> = JSONArray(rest("GET", "messages?select=id,role,content,tokens,tok_per_sec,search&chat_id=eq.${enc(chatId)}&order=id.asc").body).objects().map(::msgOf)
     fun addUserMessage(chatId: String, content: String): Msg = msgOf(JSONObject(rest("POST", "messages?select=id,role,content", jsonOf("chat_id" to chatId, "role" to "user", "content" to content), single = true, returning = true).body))
     fun editMessage(id: Long, content: String) { rest("PATCH", "messages?id=eq.$id", jsonOf("content" to content)) }

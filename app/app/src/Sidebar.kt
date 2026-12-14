@@ -75,7 +75,7 @@ object Avatars {
     }
 }
 
-interface SideActions { fun open(id: String); fun newChat(); fun profile(); fun settings(); fun renamed(c: Chat, t: String); fun deleted(c: Chat) }
+interface SideActions { fun open(id: String); fun newChat(); fun profile(); fun settings(); fun renamed(c: Chat, t: String); fun deleted(c: Chat); fun deletedMany(ids: List<String>, done: (Boolean) -> Unit) }
 
 /** the three dots of a chat row, drawn at the page's size: an 18 x 4 strip, dots 1.7 across, 6 apart */
 class MoreDots(ctx: Context) : View(ctx) {
@@ -88,6 +88,8 @@ class Sidebar(ctx: Context, private val act: SideActions) : LinearLayout(ctx) {
     private val list = ListView(ctx); private val adapter = Adapter(); val avatar = AvatarView(ctx); private val meName = text(ctx, "You", 15f, Pal.TEXT, weight = 500); val dot = View(ctx)
     private var rows: List<Any> = emptyList(); private var renaming: String? = null
     private var reveal = -1; private var expanded = false; private var search: EditText? = null; private var query = ""; private var inside: Set<String> = emptySet(); private var finding: Runnable? = null; private var stop: Runnable? = null
+    private val sel = LinkedHashSet<String>(); private var selecting = false; private val selBar = LinearLayout(ctx); private val selCount = text(ctx, "", 15f, Pal.TEXT, weight = 600); private val selDel: FrameLayout; private lateinit var topRows: List<View>; private var busy = false; private var popId: String? = null
+    private val selBack: () -> Unit = { endSelect() }
     private class Skel; private class Empty(val t: String = "No chats yet."); private class More(val open: Boolean, val extra: Int)
     init {
         orientation = VERTICAL; background = object : android.graphics.drawable.Drawable() { private val p = Paint(); override fun draw(c: Canvas) { val b = bounds; p.color = Pal.RAISE; c.drawRect(b, p); p.color = Pal.LINE; c.drawRect((b.right - ctx.px(1f)).toFloat(), b.top.toFloat(), b.right.toFloat(), b.bottom.toFloat(), p) }; override fun setAlpha(a: Int) {}; override fun setColorFilter(f: android.graphics.ColorFilter?) {}; @Suppress("OVERRIDE_DEPRECATION") override fun getOpacity() = android.graphics.PixelFormat.TRANSLUCENT }; elevation = 0f
@@ -95,6 +97,11 @@ class Sidebar(ctx: Context, private val act: SideActions) : LinearLayout(ctx) {
             background = android.graphics.drawable.StateListDrawable().apply { setExitFadeDuration(Motion.CHANGE.toInt()); addState(intArrayOf(android.R.attr.state_pressed), box(Pal.S1, 12f, ctx)); addState(intArrayOf(), null) } }
         nc.addView(Ico(ctx, "compose", 18, 1.8f, Pal.TEXT), LayoutParams(ctx.px(18f), ctx.px(18f)).apply { rightMargin = ctx.px(12f) }); nc.addView(text(ctx, "New chat", 15f, Pal.TEXT, weight = 500))
         nc.setOnClickListener { act.newChat() }; addView(nc, lp(MATCH, ctx.px(44f)))
+        selBar.orientation = HORIZONTAL; selBar.gravity = Gravity.CENTER_VERTICAL; selBar.visibility = GONE
+        val selX = roundIcon(ctx, "x", 40, 19, Pal.MUTED, Color.TRANSPARENT).apply { contentDescription = "Stop selecting"; pressFx(); setOnClickListener { endSelect() } }
+        selDel = roundIcon(ctx, "trash", 40, 19, Pal.DANGER, Color.TRANSPARENT).apply { contentDescription = "Delete selected chats"; pressFx(); setOnClickListener { askDelete() } }
+        selBar.addView(selX, LayoutParams(ctx.px(40f), ctx.px(40f))); selBar.addView(selCount, LayoutParams(0, WRAP, 1f).apply { leftMargin = ctx.px(6f) }); selBar.addView(selDel, LayoutParams(ctx.px(40f), ctx.px(40f)))
+        addView(selBar, lp(MATCH, ctx.px(44f)))
         val sb = FrameLayout(ctx); val q = field(ctx, "Search chats", sizeDp = 15f).apply { setPadding(ctx.px(44f), ctx.px(10f), ctx.px(38f), ctx.px(10f)); minHeight = 0; imeOptions = android.view.inputmethod.EditorInfo.IME_ACTION_SEARCH; filters = arrayOf(android.text.InputFilter.LengthFilter(60)); background = null; onFocusChangeListener = null; placeholder("Search chats", Pal.TEXT); applyWeight(this, 500) }
         val clear = roundIcon(ctx, "x", 32, 16, Pal.MUTED, Color.TRANSPARENT).apply { visibility = GONE; contentDescription = "Clear search" }
         sb.addView(q, FrameLayout.LayoutParams(MATCH, WRAP)); sb.addView(Ico(ctx, "search", 18, 1.8f, Pal.TEXT), FrameLayout.LayoutParams(ctx.px(18f), ctx.px(18f), Gravity.START or Gravity.CENTER_VERTICAL).apply { leftMargin = ctx.px(14f) })
@@ -105,7 +112,7 @@ class Sidebar(ctx: Context, private val act: SideActions) : LinearLayout(ctx) {
             override fun beforeTextChanged(s: CharSequence?, a: Int, b: Int, c: Int) {}; override fun onTextChanged(s: CharSequence?, a: Int, b: Int, c: Int) {}
             override fun afterTextChanged(s: android.text.Editable?) { clear.visibility = if (s.isNullOrEmpty()) GONE else VISIBLE; find(s?.toString() ?: "") }
         })
-        search = q; addView(sb, lp(MATCH, WRAP))
+        search = q; addView(sb, lp(MATCH, WRAP)); topRows = listOf(nc, sb)
         list.divider = null; list.dividerHeight = 0; list.overScrollMode = View.OVER_SCROLL_NEVER; list.isVerticalScrollBarEnabled = false; list.setSelector(android.R.color.transparent); list.adapter = adapter; list.setPadding(0, 0, 0, 0); list.isVerticalFadingEdgeEnabled = true; list.setFadingEdgeLength(ctx.px(28f))
         addView(list, lp(MATCH, 0, 1f).apply { topMargin = ctx.px(16f) })
         val sep = View(ctx).apply { setBackgroundColor(Pal.LINE) }; addView(sep, lp(MATCH, ctx.px(1f)).apply { topMargin = ctx.px(6f) })
@@ -139,6 +146,7 @@ class Sidebar(ctx: Context, private val act: SideActions) : LinearLayout(ctx) {
         else if (shown.isEmpty()) out.add(Empty("No chats match"))
         else { val capped = query.isEmpty() && !expanded && shown.size > LIMIT; out.addAll(if (capped) shown.take(LIMIT) else shown)
             if (query.isEmpty() && shown.size > LIMIT) out.add(More(expanded, shown.size - LIMIT)) }
+        if (selecting) { sel.retainAll(App.chats.map { it.id }.toSet()); if (sel.isEmpty() && !busy) endSelect() else paintSel() }
         rows = out; adapter.notifyDataSetChanged()
     }
     private fun fold() {
@@ -152,6 +160,27 @@ class Sidebar(ctx: Context, private val act: SideActions) : LinearLayout(ctx) {
         for (k in 0 until childCount) { val v = getChildAt(k); if (v === list) break; v.alpha = 0f; Motion.slideIn(v, dx, n++ * 30L) }
         list.viewTreeObserver.addOnPreDrawListener(object : android.view.ViewTreeObserver.OnPreDrawListener { override fun onPreDraw(): Boolean { list.viewTreeObserver.removeOnPreDrawListener(this)
             for (k in 0 until Math.min(list.childCount, 14)) Motion.slideIn(list.getChildAt(k), dx, (n + k) * 22L); return true } })
+    }
+    private fun startSelect(c: Chat) {
+        if (selecting || busy) return; renaming = null; selecting = true; sel.clear(); sel.add(c.id); popId = c.id
+        performHapticFeedback(android.view.HapticFeedbackConstants.LONG_PRESS)
+        for (v in topRows) v.visibility = GONE; selBar.visibility = VISIBLE; Motion.arrive(selBar)
+        search?.let { (context.getSystemService(Context.INPUT_METHOD_SERVICE) as android.view.inputmethod.InputMethodManager).hideSoftInputFromWindow(it.windowToken, 0); it.clearFocus() }
+        Back.push(selBack); paintSel(); adapter.notifyDataSetChanged()
+    }
+    fun endSelect() {
+        if (!selecting || busy) return; selecting = false; sel.clear(); Back.remove(selBack)
+        selBar.visibility = GONE; for ((k, v) in topRows.withIndex()) { v.visibility = VISIBLE; Motion.arrive(v, 30L * k) }
+        adapter.notifyDataSetChanged()
+    }
+    private fun toggle(c: Chat) { if (busy) return; if (!sel.remove(c.id)) { sel.add(c.id); popId = c.id }; if (sel.isEmpty()) endSelect() else { paintSel(); adapter.notifyDataSetChanged() } }
+    private fun paintSel() { selCount.text = if (sel.size == 1) "1 chat selected" else "${sel.size} chats selected" }
+    private fun askDelete() {
+        if (busy || sel.isEmpty()) return; val ids = sel.toList(); val n = ids.size
+        Dialogs.confirm(if (n == 1) "Delete this chat?" else "Delete $n chats?", "${if (n == 1) "It is" else "They are"} deleted for good, with every message inside. This can't be undone.", "Delete") {
+            busy = true; selDel.alpha = 0.4f
+            act.deletedMany(ids) { ok -> busy = false; selDel.alpha = 1f; if (ok) endSelect() }
+        }
     }
     private fun rowMenu(c: Chat, anchor: View) {
         Pop.show(anchor, listOf(
@@ -200,11 +229,20 @@ class Sidebar(ctx: Context, private val act: SideActions) : LinearLayout(ctx) {
                 row.addView(inp, FrameLayout.LayoutParams(MATCH, WRAP).apply { topMargin = ctx.px(2f); bottomMargin = ctx.px(2f) }); inp.post { inp.requestFocus(); (ctx.getSystemService(Context.INPUT_METHOD_SERVICE) as android.view.inputmethod.InputMethodManager).showSoftInput(inp, 0) }
                 return row
             }
-            val open = LinearLayout(ctx).apply { orientation = HORIZONTAL; gravity = Gravity.CENTER_VERTICAL; setPadding(ctx.px(14f), ctx.px(11f), if (active) ctx.px(42f) else ctx.px(14f), ctx.px(11f)); isClickable = true; background = if (active) box(Pal.S2, 12f, ctx) else null; pressFx() }
-            val t = text(ctx, c.title, 15.5f, Pal.TEXT, weight = if (active) 600 else 400).apply { maxLines = 1; ellipsize = TextUtils.TruncateAt.END }
+            val picked = selecting && c.id in sel
+            val open = LinearLayout(ctx).apply { orientation = HORIZONTAL; gravity = Gravity.CENTER_VERTICAL; setPadding(if (selecting) ctx.px(10f) else ctx.px(14f), ctx.px(11f), if (active && !selecting) ctx.px(42f) else ctx.px(14f), ctx.px(11f)); isClickable = true; background = if (picked || (active && !selecting)) box(Pal.S2, 12f, ctx) else null; pressFx() }
+            if (selecting) {
+                val mark = FrameLayout(ctx).apply { background = if (picked) box(Pal.TEXT, 999f, ctx) else box(Color.TRANSPARENT, 999f, ctx, Pal.LINE_HI, 1.6f) }
+                if (picked) mark.addView(Ico(ctx, "check", 13, 2.6f, Pal.BG), FrameLayout.LayoutParams(ctx.px(13f), ctx.px(13f), Gravity.CENTER))
+                open.addView(mark, LayoutParams(ctx.px(20f), ctx.px(20f)).apply { rightMargin = ctx.px(12f) })
+                if (picked && c.id == popId) { popId = null; mark.post { Motion.pop(mark) } }
+            }
+            val t = text(ctx, c.title, 15.5f, Pal.TEXT, weight = if (active && !selecting) 600 else 400).apply { maxLines = 1; ellipsize = TextUtils.TruncateAt.END }
             open.addView(t, LayoutParams(WRAP, WRAP, 0f)); if (c.status == "full") open.addView(text(ctx, "full", 11f, Pal.FAINT).apply { setPadding(ctx.px(6f), 0, 0, 0) })
-            open.setOnClickListener { act.open(c.id) }
+            open.setOnClickListener { if (selecting) toggle(c) else act.open(c.id) }
+            open.setOnLongClickListener { if (selecting) toggle(c) else startSelect(c); true }
             row.addView(open, FrameLayout.LayoutParams(MATCH, WRAP))
+            if (selecting) return row
             val more = FrameLayout(ctx).apply { isClickable = true; pressFx(); setOnClickListener { rowMenu(c, this) } }
             if (active) more.addView(MoreDots(ctx), FrameLayout.LayoutParams(MATCH, MATCH))
             row.addView(more, FrameLayout.LayoutParams(ctx.px(32f), ctx.px(32f), Gravity.END or Gravity.CENTER_VERTICAL).apply { rightMargin = ctx.px(2f) })
