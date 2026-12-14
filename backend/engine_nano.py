@@ -42,7 +42,7 @@ class Engine:
             with self.lock: t0 = time.perf_counter(); list(self.respond([{"role": "user", "content": "hi"}], {}, False, "mid", None, threading.Event(), max_reply=24)); print(f"nano warm: {time.perf_counter() - t0:.1f}s", flush=True)
         except Exception as e: print("nano warm failed:", repr(e)[:120], flush=True)
     def respond(self, hist, ctx, web_on, level, search_fn, stop_ev, max_reply=160, temperature=0.3):
-        ids = self.t.encode(self.render(hist)).ids; cache = [None] * self.c.n_layer; gen = []; sent = ""; t0 = time.perf_counter(); first = None; seen = 0; self.decode_n = 0; self.decode_s = 0.0
+        ids = self.t.encode(self.render(hist)).ids; cache = [None] * self.c.n_layer; gen = []; sent = ""; t0 = time.perf_counter(); first = None; seen = 0; self.decode_n = 0; self.decode_s = 0.0; self.gen_n = 0
         lg = self._fwd(ids, cache, 0); pos = len(ids)
         for _ in range(min(max_reply, self.c.ctx - pos - 1)):
             if stop_ev.is_set(): break
@@ -54,6 +54,7 @@ class Engine:
             gen.append(nxt); text = self.t.decode(gen)
             if not text.endswith("\ufffd") and len(text) > len(sent): yield ("delta", text[len(sent):]); sent = text
             lg = self._fwd([nxt], cache, pos); pos += 1
+        self.gen_n = len(gen)
         if first is not None: self.decode_n = seen - 1; self.decode_s = time.perf_counter() - first
         text = self.t.decode(gen)
         if len(text) > len(sent): yield ("delta", text[len(sent):])

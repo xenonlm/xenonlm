@@ -434,7 +434,7 @@ def _gen_x3(X3, uid, chat_id, msgs, web_on, thinking, now, tz, place, max_reply,
                 last_at = nowp; text += val; yield json.dumps({"t": "delta", "v": val})
             elif kind == "status": yield json.dumps({"t": "status", "v": val})
             elif kind == "end": info = val
-    n = len(eng.tok(text, add_special_tokens=False)["input_ids"])
+    n = getattr(eng, "gen_n", 0) or len(eng.tok(text, add_special_tokens=False)["input_ids"])
     dn, ds = getattr(eng, "decode_n", 0), getattr(eng, "decode_s", 0.0)
     if dn > 0 and ds > 0: tps = round(dn / ds, 1)                                    # the engine's own decode time: right even for a nine-token reply
     else: tps = round((n - 1) / active, 1) if active > 0.02 and n > 1 else 0.0       # tokens after the first, over the time text was flowing
