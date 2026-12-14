@@ -9,9 +9,9 @@
   <link rel="icon" type="image/png" sizes="32x32" href="/xenon-32.png?v=%%V%%">
   <link rel="icon" type="image/png" sizes="192x192" href="/xenon-192.png?v=%%V%%">
   <link rel="apple-touch-icon" href="/xenon-180.png?v=%%V%%">
-  <meta name="description" content="⠀">
-  <meta property="og:description" content="⠀">
-  <meta name="twitter:description" content="⠀">
+  <meta name="description" content="XenonLM is a small AI model trained from scratch. Chat with it in the web app or the Android app.">
+  <meta property="og:description" content="XenonLM is a small AI model trained from scratch. Chat with it in the web app or the Android app.">
+  <meta name="twitter:description" content="XenonLM is a small AI model trained from scratch. Chat with it in the web app or the Android app.">
   <meta property="og:type" content="website">
   <meta property="og:site_name" content="XenonLM">
   <meta property="og:title" content="XenonLM">
@@ -19,6 +19,7 @@
   <meta property="og:image" content="https://xenonlm.com/og.jpg?v=%%V%%">
   <meta property="og:image:width" content="1200"><meta property="og:image:height" content="1200">
   <meta name="twitter:card" content="summary">
+  <script type="application/ld+json">{"@context":"https://schema.org","@type":"SoftwareApplication","name":"XenonLM","url":"https://xenonlm.com/","description":"XenonLM is a small AI model trained from scratch. Chat with it in the web app or the Android app.","applicationCategory":"UtilitiesApplication","operatingSystem":"Android, Web","softwareVersion":"%%APPV%%","downloadUrl":"https://xenonlm.com/xenonlm.apk","image":"https://xenonlm.com/og.jpg","offers":{"@type":"Offer","price":"0","priceCurrency":"USD"}}</script>
   <link rel="manifest" href="/manifest.webmanifest?v=%%V%%">
   <link rel="stylesheet" href="/site.css?v=%%V%%">
   <script src="/landing.js?v=%%V%%" defer></script>
@@ -40,8 +41,8 @@
   <dialog id="privacy" class="page" aria-labelledby="p-title">
     <header class="page-bar"><button class="x" type="button" data-close aria-label="Back"><svg viewBox="0 0 24 24"><path d="M19 12H5M11 6l-6 6 6 6"/></svg></button><h2 id="p-title">Privacy</h2><span class="page-pad"></span></header>
     <div class="page-scroll">
-      <article class="page-body" id="p-body" aria-busy="true">
-        <p class="upd" id="p-fail" hidden>The policy couldn't load. Read it at <a href="/privacy.json">xenonlm.com/privacy.json</a>.</p>
+      <article class="page-body" id="p-body">
+%%PRIVACY%%
       </article>
     </div>
   </dialog>

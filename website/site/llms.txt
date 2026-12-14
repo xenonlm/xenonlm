@@ -1,0 +1,26 @@
+# XenonLM
+
+> XenonLM is a small AI model trained from scratch by an independent developer. You chat with it, Xenon-Nano, in a web app or an Android app. It is free to use.
+
+## Apps
+
+- [Web app](https://xenonlm.com/app): runs in the browser. Sign in with email and password.
+- [Android app](https://xenonlm.com/xenonlm.apk): direct APK download, version %%APPV%%.
+
+## Features
+
+- Chats are saved to your account and can be searched.
+- Voice dictation for typing messages.
+- Each reply shows how many tokens it used and how fast it was generated.
+- Android only: select several chats to delete at once; slash commands (/export saves a chat as a JSONL file, /clear removes every message in a chat, /help lists the commands); rating a reply sends that chat to the developer so problems can be fixed.
+
+## Privacy
+
+%%PRIVACY_MD%%
+
+Full policy: https://xenonlm.com/#privacy
+
+## Links
+
+- [Home](https://xenonlm.com/)
+- [Support Xenon](https://ko-fi.com/haytham_idk)

@@ -1,0 +1,6 @@
+User-agent: *
+Allow: /
+Disallow: /geo
+Disallow: /feedback
+
+Sitemap: https://xenonlm.com/sitemap.xml
