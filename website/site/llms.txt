@@ -125,3 +125,4 @@ The same text is in the HTML of https://xenonlm.com/ and in https://xenonlm.com/
 - [Web app](https://xenonlm.com/app)
 - [Android download](https://xenonlm.com/xenonlm.apk)
 - [Support Xenon on Ko-fi](https://ko-fi.com/haytham_idk)
+- [Fun page](https://xenonlm.com/questions)
