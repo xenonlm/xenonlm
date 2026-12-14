@@ -67,11 +67,11 @@ object Rate {
 private const val TOOL_STROKE = 2f
 
 class Composer(ctx: Context) : FrameLayout(ctx) {
-    val input = CssEdit(ctx); val send: FrameLayout; val plus: FrameLayout; val talk: FrameLayout
+    val input = CssEdit(ctx); val send: FrameLayout; val plus: FrameLayout
     private val sendIco: Ico; private val upIco: Ico; private val plusIco: Ico; private var morphAt = 0f; private var morphAnim: ValueAnimator? = null; private val col = LinearLayout(ctx); private val editRow = LinearLayout(ctx); private val tools = LinearLayout(ctx)
     private val recBar = LinearLayout(ctx); val wave = WaveView(ctx); private val recTime = text(ctx, "0:00", 14f, Pal.MUTED); private val recLabel = text(ctx, "", 14f, Pal.MUTED); private val recDot = Dot(ctx)
     val recDone: FrameLayout; val recCancel: FrameLayout
-    var onSend: () -> Unit = {}; var onMic: () -> Unit = {}; var onTalk: () -> Unit = {}; var onStop: () -> Unit = {}; var onTextChanged: () -> Unit = {}; var onEditCancel: () -> Unit = {}
+    var onSend: () -> Unit = {}; var onMic: () -> Unit = {}; var onStop: () -> Unit = {}; var onTextChanged: () -> Unit = {}; var onEditCancel: () -> Unit = {}
     var recording = false; private set; private var generating = false; private var stroke = 0; private var tintAnim: ValueAnimator? = null; private var sendOn = false; private var micMode = false
     init {
         setPadding(ctx.px(9f), ctx.px(9f), ctx.px(9f), ctx.px(9f)); paintCard(Pal.LINE_HI)
@@ -92,7 +92,6 @@ class Composer(ctx: Context) : FrameLayout(ctx) {
         // every button in the box is the same tool: a 36 S1 circle, a 20 icon in the text colour, 2.0 strokes
         plus = tool(ctx, "plus", "Add"); plusIco = plus.tag as Ico; tools.addView(plus, LinearLayout.LayoutParams(ctx.px(36f), ctx.px(36f)))
         tools.addView(View(ctx), LinearLayout.LayoutParams(0, 1, 1f))
-        talk = roundIcon(ctx, "wave", 36, 20, Pal.FAINT, Color.TRANSPARENT, Pal.S1, TOOL_STROKE).apply { contentDescription = "Live talk, not available yet" }; talk.setOnClickListener { onTalk() }; tools.addView(talk, LinearLayout.LayoutParams(ctx.px(36f), ctx.px(36f)).apply { rightMargin = ctx.px(8f) })
         send = FrameLayout(ctx); sendIco = Ico(ctx, "mic", 20, TOOL_STROKE, Pal.TEXT); upIco = Ico(ctx, "up", 20, TOOL_STROKE, Pal.TEXT).apply { alpha = 0f }; send.addView(sendIco, LayoutParams(WRAP, WRAP, Gravity.CENTER)); send.addView(upIco, LayoutParams(WRAP, WRAP, Gravity.CENTER)); send.background = box(Pal.S1, 999f, ctx); send.isClickable = true; send.pressFx(); send.alpha = 0.18f
         send.setOnClickListener { if (generating) onStop() else if (micMode) onMic() else onSend() }; tools.addView(send, LinearLayout.LayoutParams(ctx.px(36f), ctx.px(36f)))
         // recording bar: 40 tall (36 + 2 padding), 10 between items
@@ -125,7 +124,7 @@ class Composer(ctx: Context) : FrameLayout(ctx) {
     fun setGenerating(g: Boolean) {
         if (generating == g) return; generating = g; if (g) micMode = false
         morphAnim?.cancel(); sendIco.setIcon(if (g) "stop" else "mic"); sendIco.fillMode(g); sendIco.resize(if (g) 14 else 20)
-        if (g) { talk.visibility = GONE; sendIco.alpha = 1f; sendIco.scaleX = 1f; sendIco.scaleY = 1f; sendIco.rotation = 0f; upIco.alpha = 0f } else morph(morphAt)
+        if (g) { sendIco.alpha = 1f; sendIco.scaleX = 1f; sendIco.scaleY = 1f; sendIco.rotation = 0f; upIco.alpha = 0f } else morph(morphAt)
     }
     private fun morphTo(to: Float, animate: Boolean) {
         if (to == morphAt && morphAnim?.isRunning != true) return morph(to)
@@ -135,8 +134,7 @@ class Composer(ctx: Context) : FrameLayout(ctx) {
         morphAnim = ValueAnimator.ofFloat(0f, 1f).apply { duration = Motion.MOVE; interpolator = Motion.CURVE; addUpdateListener { v -> morph(from + (to - from) * (v.animatedValue as Float)) }; start() }
     }
     private fun morph(f: Float) {
-        morphAt = f; val shift = context.fdp(44f) * f
-        talk.visibility = if (f >= 1f) GONE else VISIBLE; talk.translationX = shift; talk.alpha = (1f - f * 1.35f).coerceAtLeast(0f); val ts = 1f - 0.35f * f; talk.scaleX = ts; talk.scaleY = ts
+        morphAt = f
         sendIco.alpha = (1f - f * 1.6f).coerceAtLeast(0f); val ms = 1f - 0.45f * f; sendIco.scaleX = ms; sendIco.scaleY = ms; sendIco.rotation = 90f * f
         upIco.alpha = ((f - 0.25f) / 0.75f).coerceIn(0f, 1f); val us = 0.55f + 0.45f * f; upIco.scaleX = us; upIco.scaleY = us; upIco.rotation = -90f * (1f - f)
     }

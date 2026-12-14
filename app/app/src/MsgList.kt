@@ -32,9 +32,6 @@ interface RowActions {
     fun openSource(r: JSONObject)
     fun supportOpen()
     fun supportDismiss()
-    /** read this reply aloud, or stop if it is the one being read; ico shows which */
-    fun speak(m: Msg, ico: Ico)
-    fun speaking(m: Msg): Boolean
     /** thumbs: 1 up, -1 down, 0 none; rate() toggles (a thumbs-down asks what went wrong first) */
     fun rating(m: Msg): Int
     fun rate(m: Msg, up: Boolean)
@@ -225,7 +222,6 @@ class AssistRow(ctx: Context, private val act: RowActions) : LinearLayout(ctx) {
         else if (!live) {
             if (m.tokens != null) meta.addView(text(context, "${if ((m.tps ?: 0.0) > 0.0) "${fmtTps(m.tps!!)} tok/s · " else ""}${m.tokens} ${if (m.tokens == 1) "token" else "tokens"}${if (m.shown != null) " · translated" else ""}", 13f, Pal.FAINT).apply { setPadding(context.px(2f), 0, 0, 0) }, LayoutParams(WRAP, WRAP).apply { rightMargin = context.px(8f) })
             meta.addView(actButton(context, "copy", "Copy") { b, ico -> act.copy(m.shown ?: Md.answerOf(m.content)) { ico.setIcon("check"); ico.tint = Pal.TEXT; b.postDelayed({ ico.setIcon("copy"); ico.tint = Pal.FAINT }, 1400) } })
-            meta.addView(actButton(context, "speaker", "Read aloud") { _, _ -> Toaster.show("Read aloud isn't available yet") }.apply { alpha = 0.4f }, LinearLayout.LayoutParams(context.px(32f), context.px(32f)).apply { leftMargin = context.px(2f) })
             for (up in listOf(true, false)) {
                 val on = act.rating(m) == (if (up) 1 else -1)
                 meta.addView(actButton(context, if (up) "thumb-up" else "thumb-down", if (up) "Good reply" else "Bad reply") { _, _ -> act.rate(m, up) }.also { b -> (b.getChildAt(0) as Ico).let { if (on) { it.fillMode(true); it.tint = Pal.TEXT; if (m.id != null && m.id == Feedback.justRated) { Feedback.justRated = null; it.post { Motion.pop(it) } } } } }, LinearLayout.LayoutParams(context.px(32f), context.px(32f)).apply { leftMargin = context.px(2f) })

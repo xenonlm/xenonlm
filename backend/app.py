@@ -614,14 +614,13 @@ async def api_chat(request: Request):
                     max_reply=int(b.get("max_reply", MAX_REPLY)), web=bool(b.get("web", False)), history=str(b.get("history", "")), thinking=str(b.get("thinking", "base"))[:8], now=str(b.get("now", ""))[:60], tz=str(b.get("tz", ""))[:50], place=str(b.get("place", ""))[:90], model_id=str(b.get("model", ""))[:40])
     except Exception:
         return Response("bad request", status_code=400, headers=cors)
-    voice = bool(b.get("voice", False)) if isinstance(b, dict) else False
     if CHAT_WAITING["n"] >= 8:
         return Response("data: " + json.dumps({"t": "error", "v": "Xenon is busy right now. Try again in a moment."}) + "\n\n", media_type="text/event-stream", headers=cors)
     def gen():
         CHAT_WAITING["n"] += 1
         try:
             src = chat(**args)
-            for item in (_voiced(src) if voice else src): yield f"data: {item}\n\n"
+            for item in src: yield f"data: {item}\n\n"
         finally: CHAT_WAITING["n"] -= 1
     return StreamingResponse(gen(), media_type="text/event-stream", headers={"Cache-Control": "no-cache", "X-Accel-Buffering": "no", **cors})
 
@@ -662,9 +661,9 @@ def crop_avatar(access_token: str, b64: str, x: float, y: float, size: float) ->
         return "ERR Couldn't read this image."
 
 # ---------------------------------------------------------------- speech to text (faster-whisper on the CPU). Audio is decoded in memory and never stored.
-STT = {"model": None, "err": None}; STT_LOCK = threading.Lock(); STT_HITS = collections.defaultdict(collections.deque); STT_PART_HITS = collections.defaultdict(collections.deque)
+STT = {"model": None, "err": None}; STT_LOCK = threading.Lock(); STT_HITS = collections.defaultdict(collections.deque)
 def _stt_load():
-    """a small, quick model for web dictation and Live talk (about 2.5x faster than small.en, on a 6 s clip: 0.85 s vs 2.1 s on 2 threads, same words). Threads follow the CPUs the Space really has."""
+    """a small, quick model for web dictation (about 2.5x faster than small.en, on a 6 s clip: 0.85 s vs 2.1 s on 2 threads, same words). Threads follow the CPUs the Space really has."""
     try:
         from faster_whisper import WhisperModel
         import numpy as np
@@ -691,27 +690,12 @@ def transcribe(access_token: str, b64: str, mode: str = "dictation") -> str:
     except PermissionError: return json.dumps({"error": "Please sign in again."})
     if STT["model"] is None:
         return json.dumps({"error": "Speech to text is still starting. Try again in a minute." if STT["err"] is None else "Speech to text isn't available right now."})
-    now = time.time(); part = mode == "partial"
-    hits = STT_PART_HITS if part else STT_HITS
-    if len(hits) > 2000: _sweep(hits, now, 3600)
-    q = hits[uid]
+    now = time.time()
+    if len(STT_HITS) > 2000: _sweep(STT_HITS, now, 3600)
+    q = STT_HITS[uid]
     while q and now - q[0] > 3600: q.popleft()
-    if len(q) >= (1500 if part else 300): return json.dumps({"text": ""} if part else {"error": "You've used a lot of voice this hour. Try again a bit later."})
+    if len(q) >= 300: return json.dumps({"error": "You've used a lot of voice this hour. Try again a bit later."})
     q.append(now)
-    if part:
-        # live words while you speak: at most 12 s, the fast model, and only when nobody's real turn is being read (never makes a finished turn wait)
-        try:
-            if len(b64) > 600_000: return json.dumps({"text": ""})
-            w = wave.open(io.BytesIO(base64.b64decode(b64)))
-            if w.getframerate() != 16000 or w.getnchannels() != 1 or w.getsampwidth() != 2 or w.getnframes() > 16000 * 12: return json.dumps({"text": ""})
-            audio = np.frombuffer(w.readframes(w.getnframes()), dtype=np.int16).astype(np.float32) / 32768.0
-        except Exception: return json.dumps({"text": ""})
-        if not STT_LOCK.acquire(blocking=False): return json.dumps({"text": ""})
-        try:
-            segs, _ = STT["model"].transcribe(audio, language="en", beam_size=1, vad_filter=False, condition_on_previous_text=False, temperature=0.0, without_timestamps=True)
-            return json.dumps({"text": _clean_stt(" ".join(sg.text.strip() for sg in segs))})
-        except Exception: return json.dumps({"text": ""})
-        finally: STT_LOCK.release()
     try:
         if len(b64) > 22_000_000: return json.dumps({"error": "That audio is too long (max 6 minutes)."})
         raw = base64.b64decode(b64)
@@ -729,187 +713,6 @@ def transcribe(access_token: str, b64: str, mode: str = "dictation") -> str:
     except Exception as e:
         print("stt error:", repr(e)[:200], flush=True)
         return json.dumps({"error": "Couldn't read that audio."})
-
-# ---------------------------------------------------------------- text to speech for Live talk (Kokoro 82M, ONNX, on the CPU). Text in, short Opus clip out; nothing is saved.
-# Voice: am_michael, the most natural of Kokoro's male voices. The fp32 model is used on purpose: the int8 one is 4x slower on these CPUs.
-TTS = {"model": None, "err": None}; TTS_LOCK = threading.Lock(); TTS_HITS = collections.defaultdict(collections.deque)
-TTS_VOICE = os.environ.get("XENON_VOICE", "am_michael")
-TTS_FILES = {"kokoro-v1.0.onnx": 300_000_000, "voices-v1.0.bin": 25_000_000}           # name -> smallest believable size
-def _tts_load():
-    try:
-        import urllib.request
-        from kokoro_onnx import Kokoro
-        t0 = time.perf_counter(); d = os.path.join(os.environ.get("HF_HOME", "/tmp"), "kokoro"); os.makedirs(d, exist_ok=True)
-        for name, least in TTS_FILES.items():
-            p = os.path.join(d, name)
-            if not (os.path.exists(p) and os.path.getsize(p) >= least):
-                urllib.request.urlretrieve(f"https://github.com/thewh1teagle/kokoro-onnx/releases/download/model-files-v1.0/{name}", p + ".part"); os.replace(p + ".part", p)
-            if os.path.getsize(p) < least: raise RuntimeError(f"{name} looks incomplete")
-        k = Kokoro(os.path.join(d, "kokoro-v1.0.onnx"), os.path.join(d, "voices-v1.0.bin")); k.create("Ready.", voice=TTS_VOICE, speed=1.0, lang="en-us")     # warm-up run
-        TTS["model"] = k; print(f"text-to-speech ready in {time.perf_counter() - t0:.0f}s", flush=True)
-    except Exception as e:
-        TTS["err"] = repr(e)[:200]; print("text-to-speech unavailable:", TTS["err"], flush=True)
-threading.Thread(target=_tts_load, daemon=True).start()
-# "sentient" came out as "sentchent": the voice slides a "t" into n+sh. A tiny word break between them removes it (only inside the sen- family, so other words are untouched).
-_PH_FIX = re.compile(r"(sˈɛ)n(ʃ)")
-TTS_CACHE = collections.OrderedDict(); TTS_CACHE_BYTES = [0]; TTS_CACHE_MAX = 20_000_000; TTS_CACHE_LOCK = threading.Lock()     # the most recent ~20 MB of spoken sentences
-_SPEAK_DROP = re.compile(r"```[\s\S]*?(```|$)|<think>[\s\S]*?(</think>|$)|https?://\S+|[*_#>`~|\[\]]|[\U0001F000-\U0001FAFF☀-➿]")
-def _speakable(t: str) -> str:
-    """what a person would read aloud: no code, links, markdown marks or emoji"""
-    t = re.sub(r"\]\([^)\s]*\)", "]", t or ""); t = _SPEAK_DROP.sub(" ", t)
-    return re.sub(r"\s+", " ", t).strip()[:500]
-
-WARM = {"t": 0.0}
-@app.api(name="warm", concurrency_limit=2, time_limit=20)
-def warm(access_token: str) -> str:
-    """the app calls this when you open the microphone or Live talk: one second of silence through the speech model, so its weights are in memory and the CPU is awake. At most once a minute; never waits behind a real request."""
-    try: user_from_token(access_token)
-    except PermissionError: return "ERR"
-    now = time.time()
-    if now - WARM["t"] < 60 or STT["model"] is None: return "OK"
-    WARM["t"] = now
-    if STT_LOCK.acquire(blocking=False):
-        try:
-            import numpy as np
-            list(STT["model"].transcribe(np.zeros(16000, dtype=np.float32), language="en", beam_size=1, vad_filter=False)[0])
-        except Exception: pass
-        finally: STT_LOCK.release()
-    return "OK"
-
-def _tighten(a, sr, cap=0.18):
-    """The voice leaves 0.3 to 0.45 s of silence after a full stop, which sounds like he lost his place. Every quiet stretch inside the clip
-    (40 dB under its loudest 10 ms) longer than `cap` is shortened to `cap`, cut from its middle, so no sound is touched."""
-    import numpy as np
-    f = max(1, int(0.01 * sr)); n = len(a) // f
-    if n < 3: return a
-    lv = np.sqrt((a[:n * f].reshape(-1, f) ** 2).mean(1)); q = lv <= float(lv.max()) * 0.01
-    keep = int(cap / 0.01); parts = []; cut = 0; i = 0
-    while i < n:
-        if not q[i]: i += 1; continue
-        j = i
-        while j < n and q[j]: j += 1
-        if i > 0 and j < n and j - i > keep:                                     # inside the clip only: the edges are trimmed separately
-            drop = (j - i) - keep; start = (i + j) // 2 - drop // 2
-            parts.append(a[cut:start * f]); cut = (start + drop) * f
-        i = j
-    if not parts: return a
-    parts.append(a[cut:]); return np.concatenate(parts)
-
-def _tts_b64(t: str) -> str:
-    """speakable text -> base64 Ogg/Opus (24 kHz mono), or "" when there is nothing to say. Cached by text only (never by user).
-    The quiet the voice leaves at both ends of a clip is cut to a few hundredths of a second, so clips played one after another do not stop between sentences."""
-    if not re.search(r"[A-Za-z0-9]", t): return ""
-    key = (TTS_VOICE, t)
-    with TTS_CACHE_LOCK:
-        hit = TTS_CACHE.get(key)
-        if hit is not None: TTS_CACHE.move_to_end(key); return hit                    # a sentence heard before ("Okay.", "Sure.") costs no CPU
-    import soundfile as sf, numpy as np
-    with TTS_LOCK:
-        t0 = time.perf_counter()
-        try: samples, sr = TTS["model"].create(_PH_FIX.sub(r"\1n \2", TTS["model"].tokenizer.phonemize(t, "en-us")), voice=TTS_VOICE, speed=1.0, lang="en-us", is_phonemes=True)
-        except Exception: samples, sr = TTS["model"].create(t, voice=TTS_VOICE, speed=1.0, lang="en-us")        # the plain text path, if anything about the phonemes fails
-    a = _tighten(np.asarray(samples, dtype=np.float32), sr); loud = np.where(np.abs(a) > 0.01 * (float(np.abs(a).max()) or 1.0))[0]
-    if len(loud): a = a[max(0, loud[0] - int(0.04 * sr)): min(len(a), loud[-1] + int(0.09 * sr))]
-    out = io.BytesIO(); sf.write(out, a, sr, format="OGG", subtype="OPUS")
-    print(f"tts: {len(a) / sr:.1f}s of speech in {time.perf_counter() - t0:.2f}s", flush=True)
-    res = base64.b64encode(out.getvalue()).decode()
-    with TTS_CACHE_LOCK:
-        TTS_CACHE[key] = res; TTS_CACHE_BYTES[0] += len(res)
-        while TTS_CACHE_BYTES[0] > TTS_CACHE_MAX and TTS_CACHE: TTS_CACHE_BYTES[0] -= len(TTS_CACHE.popitem(last=False)[1])
-    return res
-
-@app.api(name="speak", concurrency_limit=2, time_limit=60)
-def speak(access_token: str, text: str) -> str:
-    """one sentence or two -> JSON {"audio": base64 Ogg/Opus, 24 kHz mono} or {"error": ...} (Read aloud; Live talk gets its voice inside the chat stream)"""
-    try: uid = user_from_token(access_token)
-    except PermissionError: return json.dumps({"error": "Please sign in again."})
-    if TTS["model"] is None:
-        return json.dumps({"error": "The voice is still starting. Try again in a minute." if TTS["err"] is None else "The voice isn't available right now."})
-    now = time.time()
-    if len(TTS_HITS) > 2000: _sweep(TTS_HITS, now, 3600)
-    q = TTS_HITS[uid]
-    while q and now - q[0] > 3600: q.popleft()
-    if len(q) >= 600: return json.dumps({"error": "You've talked a lot this hour. Try again a bit later."})
-    q.append(now)
-    try: return json.dumps({"audio": _tts_b64(_speakable(text if isinstance(text, str) else ""))})
-    except Exception as e:
-        print("tts error:", repr(e)[:200], flush=True)
-        return json.dumps({"error": "Couldn't say that."})
-
-# ---------------------------------------------------------------- Live talk: the voice rides in the reply stream. Sentences are voiced on the server the moment the model writes them,
-# so there is no second trip per sentence (phone -> server -> phone) and the first words play about one round trip sooner.
-_CODE_BLOCK = re.compile(r"```[\s\S]*?(```|$)")
-_ENDS = re.compile(r"[.!?…]+[\"')\]]*(\s|$)|\n\s*\n"); _CLAUSE = re.compile(r"[,;:](\s)")
-def _cut(s: str, n: int, done: bool) -> int:
-    """where piece number n ends in s, or 0 to wait for more text: the first at a clause (18+ characters) or sentence end, later ones gather sentences up to ~45, ~100, ~170, ~240 characters.
-    Voicing a piece costs about half a second plus half its length, so each must be small enough to be ready before the one before it ends: they grow slowly."""
-    ends = [m.end() for m in _ENDS.finditer(s) if m.end() < len(s) or done]
-    if n == 0:
-        cl = next((m.end() for m in _CLAUSE.finditer(s) if m.end() >= 18), None); c = min([x for x in (cl, ends[0] if ends else None) if x is not None], default=None)
-        if c: return c
-        if len(s) >= 56:
-            sp = s.rfind(" ", 0, 48)
-            if sp > 24: return sp + 1
-    elif ends:
-        cap = 45 if n == 1 else 100 if n == 2 else 170 if n == 3 else 240; best = ends[0]
-        for e in ends:
-            if e <= cap: best = e
-            else: break
-        if best > cap * 1.5:                                                     # one long sentence: break it at a clause so this piece is voiced before the last one stops playing
-            cl = [m.end() for m in _CLAUSE.finditer(s) if 18 <= m.end() <= cap * 1.2]
-            if cl: return cl[-1]
-        return 0 if (not done and best < 24 and len(s) <= cap) else best
-    if len(s) > 280:
-        sp = s.rfind(" ", 0, 240); return sp + 1 if sp > 60 else 240
-    return len(s) if done else 0
-def _answer_now(full: str) -> str:
-    if "<think>" in full and "</think>" not in full: return ""
-    return _CODE_BLOCK.sub(" ", full.split("</think>", 1)[1] if "</think>" in full else full)
-def _voiced(events):
-    """wraps a chat stream: passes every event through and adds {"t": "audio", "text", "a"} events in order, then {"t": "audio_end"}"""
-    import queue
-    todo = queue.Queue(); out = queue.Queue(); END = object()
-    def worker():
-        while True:
-            t = todo.get()
-            if t is END: break
-            try: a = _tts_b64(_speakable(t)) if TTS["model"] is not None else ""
-            except Exception as e: print("voice error:", repr(e)[:160], flush=True); a = ""
-            if a: out.put(json.dumps({"t": "audio", "text": t, "a": a}))
-        out.put(END)
-    threading.Thread(target=worker, daemon=True).start()
-    st = {"full": "", "taken": 0, "n": 0}
-    yield json.dumps({"t": "voice"})                                     # tells the app the voice comes in this stream (an older server never sends it, and the app voices the text itself)
-    def feed(done):
-        ans = _answer_now(st["full"])
-        while st["taken"] < len(ans):
-            rest = ans[st["taken"]:]; c = _cut(rest, st["n"], done)
-            if c <= 0: break
-            piece = rest[:c].strip(); st["taken"] += c
-            if re.search(r"[A-Za-z0-9]", piece): todo.put(piece); st["n"] += 1
-    try:
-        for item in events:
-            try: ev = json.loads(item)
-            except Exception: ev = {}
-            k = ev.get("t")
-            if k == "delta": st["full"] += ev.get("v", ""); feed(False)
-            elif k == "status" and not ev.get("v"): st["full"] = ""; st["taken"] = 0; st["n"] = 0      # the reply restarted (after a web search)
-            elif k == "done" and ev.get("final"): st["full"] = ev["final"]
-            yield item
-            while True:
-                try: x = out.get_nowait()
-                except queue.Empty: break
-                if x is END: break
-                yield x
-        feed(True)
-    finally:
-        todo.put(END)
-    while True:
-        try: x = out.get(timeout=90)
-        except queue.Empty: break
-        if x is END: break
-        yield x
-    yield json.dumps({"t": "audio_end"})
 
 # ---------------------------------------------------------------- feedback (thumbs up / down from the app). Kept in a PRIVATE Supabase Storage bucket: no app key can read it, only this server.
 # Anyone signed in can add a rating (rate-limited, size-limited, every field cut to a safe size). Reading needs the owner's feedback key: only its SHA-256 lives here,

@@ -493,7 +493,7 @@ fetch("/models.json", { cache: "no-cache" }).then((r) => (r.ok ? r.json() : null
 }).catch(() => {});
 $("m-web").onclick = (e) => { e.stopPropagation(); toast("Web search isn't available yet"); };
 
-// ---------------------------------------------------------------- voice: speak -> text, and audio files -> text (done on the Xenon server, nothing is saved)
+// ---------------------------------------------------------------- voice: speak -> text (done on the Xenon server, nothing is saved)
 const MAX_AUDIO_SECS = 360;
 async function toWav16k(blob) {                                                         // 16 kHz mono: small to send, exactly what the speech model wants
   const ac = new (window.AudioContext || window.webkitAudioContext)(); let audio;
@@ -566,7 +566,6 @@ async function startRec() {
   mr.start(250); raf = requestAnimationFrame(tick);
 }
 $("send").addEventListener("click", (e) => { if ($("send").dataset.mode === "mic") { e.preventDefault(); startRec(); } });
-$("talk").onclick = () => toast("Live talk isn't available yet");
 $("rec-done").onclick = () => rec.stop(true); $("rec-cancel").onclick = () => rec.stop(false);
 
 // ---------------------------------------------------------------- composer
@@ -586,7 +585,7 @@ function syncSend() {
   const mic = !on && !state.generating && !state.editing && !rec.on;
   const mode = state.generating ? "stop" : mic ? "mic" : "send";
   b.disabled = !on && !mic;
-  if (b.dataset.mode !== mode) { b.dataset.mode = b.parentNode.dataset.mode = mode; b.setAttribute("aria-label", SEND_LABEL[mode]); $("talk").tabIndex = mode === "mic" ? 0 : -1; $("talk").setAttribute("aria-hidden", String(mode !== "mic")); }
+  if (b.dataset.mode !== mode) { b.dataset.mode = b.parentNode.dataset.mode = mode; b.setAttribute("aria-label", SEND_LABEL[mode]); }
 }
 input.addEventListener("input", () => { input.style.height = "auto"; input.style.height = Math.min(input.scrollHeight, 220) + "px"; syncSend(); if (!state.editing && state.user) { clearTimeout(draftT); draftT = setTimeout(() => store(draftKey(), input.value), 300); } });
 $("messages").addEventListener("scroll", () => { clearTimeout(spotT); spotT = setTimeout(saveSpot, 250); }, { passive: true });

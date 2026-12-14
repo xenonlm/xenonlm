@@ -61,7 +61,7 @@ class MainView(private val ctx: Context, private val pf: Platform) : Shell(ctx),
     private var avatarBmp: Bitmap? = null; private var netRetry: Runnable? = null; private var lastSync = 0L; private var syncN = 0
     private var dict: Dictation? = null; private var recId = 0; private var recTick: Runnable? = null
     private var renderPending = false; private var caretAnim: ValueAnimator? = null; private val supportShown = HashSet<String>(); private var draftT: Runnable? = null
-    private class Run(val m: Msg, val voice: Speaker?) { var finished = false }
+    private class Run(val m: Msg) { var finished = false }
     private val insetsCb: () -> Unit = { applyInsets() }
     override fun onDetachedFromWindow() { Insets.listeners.remove(insetsCb); caretAnim?.cancel(); super.onDetachedFromWindow() }
 
@@ -115,7 +115,7 @@ class MainView(private val ctx: Context, private val pf: Platform) : Shell(ctx),
         composer.onSend = { send() }; composer.onStop = { stopGen() }; composer.onTextChanged = { syncSend(); slash(); if (App.editing == null) { draftT?.let { removeCallbacks(it) }; val id = App.chatId; val t = composer.text(); draftT = Runnable { Cache.saveDraft(id, t) }; postDelayed(draftT, 300) } }
         composer.onEditCancel = { stopEdit() }
         composer.plus.setOnClickListener { plusMenu() }; modelBtn.setOnClickListener { modelMenu() }
-        composer.onMic = { startRec() }; composer.onTalk = { Toaster.show("Live talk isn't available yet") }; composer.recDone.setOnClickListener { finishRec(true) }; composer.recCancel.setOnClickListener { finishRec(false) }
+        composer.onMic = { startRec() }; composer.recDone.setOnClickListener { finishRec(true) }; composer.recCancel.setOnClickListener { finishRec(false) }
         composer.wave.source = { dict?.rec?.levels }
         list.onTouchScroll = { App.touch() }
         list.setOnTouchListener { _, e -> if (e.actionMasked == android.view.MotionEvent.ACTION_DOWN) { hideKeyboard(); App.touch() }; false }
@@ -158,7 +158,7 @@ class MainView(private val ctx: Context, private val pf: Platform) : Shell(ctx),
         loadChats { ok -> if (ok && App.chatId != null && !App.busy && !App.generating) syncMessages(App.chatId!!, null, hadCache = true) { ok2 -> netBanner(if (ok2) null else offlineMsg()) } else netBanner(if (ok) null else offlineMsg()) }
     }
     fun onResume() { if (System.currentTimeMillis() - lastSync > 20000 && Session.signedIn) refreshAll(); backFromAway() }
-    fun onPause() { talk?.close(); hush(); Prefs.set("spotChat", App.chatId); App.touch() }
+    fun onPause() { Prefs.set("spotChat", App.chatId); App.touch() }
     private fun backFromAway() {
         val idle = System.currentTimeMillis() - Prefs.long("active") > 10 * 60 * 1000
         if (idle && !App.busy && !App.generating && App.editing == null && !composer.recording && (App.chatId != null || App.messages.isNotEmpty())) newChat()
@@ -175,14 +175,14 @@ class MainView(private val ctx: Context, private val pf: Platform) : Shell(ctx),
     private fun dropFailed() { val m = Live.msg; if (m != null && Live.error != null) { App.messages.remove(m); Live.clear() } }
     private fun removeSupport() { App.messages.removeAll { it.role == "support" || it.role == "help" } }
     override fun newChat() {
-        hush(); if (composer.recording) finishRec(false)
+        if (composer.recording) finishRec(false)
         dropFailed(); removeSupport(); if (App.editing != null) stopEdit()
         App.chatId = null; App.messages = ArrayList(); refreshList(); setFull(false); sidebar.render(); close(); restoreDraft(); list.toBottom(); Motion.arrive(list)
     }
     override fun open(id: String) { close(); openChat(id) }
     private fun openChat(id: String) {
         if (App.busy) { close(); Toaster.show("Xenon is still replying"); return }
-        hush(); if (composer.recording) finishRec(false)
+        if (composer.recording) finishRec(false)
         dropFailed(); removeSupport(); if (App.editing != null) stopEdit()
         App.chatId = id; close(); sidebar.render(); restoreDraft(); setFull(App.chat(id)?.status == "full")
         App.messages = arrayListOf(Msg(null, "skel", "")); refreshList(); list.toBottom(); Motion.arrive(list)
@@ -316,9 +316,6 @@ class MainView(private val ctx: Context, private val pf: Platform) : Shell(ctx),
     }
 
     // ---- voice
-    /** wakes the speech models while you are still speaking (at most once every 90 s), so the first transcript is not the slow one */
-    private var warmAt = 0L
-    private fun warmUp() { val n = System.currentTimeMillis(); if (n - warmAt < 90_000) return; warmAt = n; Bg.stream { Api.warm() } }
     private fun startRec() {
         if (composer.recording || App.generating) return
         Perm.ask(Host.act, Manifest.permission.RECORD_AUDIO) { ok ->
@@ -350,52 +347,6 @@ class MainView(private val ctx: Context, private val pf: Platform) : Shell(ctx),
     private var dictBase = ""
     private fun joined(base: String, t: String): String = if (t.isEmpty()) base else if (base.isNotEmpty() && !base.last().isWhitespace()) "$base $t" else base + t
 
-    // ---- Live talk: a full page that listens, asks in this chat, and speaks the answer
-    private var talk: Talk? = null; private var talkCb: ((Boolean) -> Unit)? = null; private var talkVoice: Speaker? = null
-    private fun startTalk() {
-        if (talk != null) return
-        if (App.generating || App.busy) return Toaster.show("Wait for this reply to finish")
-        if (App.editing != null) return Toaster.show("Finish editing first")
-        warmUp()
-        Perm.ask(Host.act, Manifest.permission.RECORD_AUDIO) { ok ->
-            if (!ok) return@ask Toaster.show("Allow the microphone to talk")
-            hush(); hideKeyboard(); talk = Talk(ctx, { t, sp, cb -> talkSend(t, sp, cb) }, { stopGen() }) { talk = null; talkCb = null; talkVoice = null }.also { it.open() }
-        }
-    }
-    /** a spoken turn goes in like a typed one (same chat, same saving); spoken text is already English, so no language check */
-    private fun talkSend(t: String, sp: Speaker, cb: (Boolean) -> Unit) {
-        if (App.editing != null) return cb(false)
-        if (App.busy || App.generating) return waitIdle(t, sp, cb, 0)               // you interrupted him: his reply is being stopped, then yours goes in
-        talkCb = cb; talkVoice = sp; langOk = t; composer.setText(t); send()
-        if (!App.busy) talkDone(null)
-    }
-    private fun waitIdle(t: String, sp: Speaker, cb: (Boolean) -> Unit, n: Int) {
-        if (n > 40) return cb(false)                                                   // about 6 s: give up
-        if (!App.busy && !App.generating) return talkSend(t, sp, cb)
-        if (App.generating) stopGen()
-        postDelayed({ if (talk != null) waitIdle(t, sp, cb, n + 1) }, 150)
-    }
-    /** The server voices his reply inside the stream ("voice", then "audio" pieces, then "audio_end"), so no sentence needs a trip of its own.
-     *  With a server that does not, the app cuts the text and voices it piece by piece as before. */
-    private fun talkEvent(r: Run, ev: JSONObject, content: String) {
-        val sp = r.voice ?: return; if (sp !== talkVoice) return                     // a late piece of an interrupted reply never reaches the next one
-        when (ev.optString("t")) {
-            "voice" -> sp.useClips()
-            "delta" -> if (!sp.clips) sp.feed(Md.split(content, true).answer, false)
-            "audio" -> sp.clip(ev.optString("text"), ev.optString("a"))
-            "audio_end" -> { sp.endClips(); talkVoice = null }
-        }
-    }
-    /** answer = the finished reply (null: none came). The voice may still be arriving after the text is done; the stream's end closes it. */
-    private fun talkDone(answer: String?) {
-        val cb = talkCb ?: return; talkCb = null; val sp = talkVoice
-        if (answer == null) { talkVoice = null; cb(false); return }
-        if (sp != null && !sp.clips) { sp.feed(answer, true); talkVoice = null }
-        cb(true)
-    }
-    private fun talkStreamEnd(r: Run) { val sp = r.voice ?: return; if (sp.clips) sp.endClips(); if (talkVoice === sp) talkVoice = null }
-
-    private var say: Speaker? = null; private var sayMsg: Msg? = null; private var sayIco: Ico? = null
     override fun rating(m: Msg) = Feedback.rating(m.id)
     override fun rate(m: Msg, up: Boolean) {
         if (m.id == null) return; val now = Feedback.rating(m.id); val title = App.chat(App.chatId)?.title ?: ""
@@ -405,16 +356,6 @@ class MainView(private val ctx: Context, private val pf: Platform) : Shell(ctx),
             else -> { hideKeyboard(); Dialogs.dislike { note -> Feedback.save(App.chatId, title, App.messages, m, -1, note); Feedback.justRated = m.id; refreshList(); Toaster.show("Thanks, sent") } }
         }
     }
-    override fun speaking(m: Msg) = sayMsg === m
-    override fun speak(m: Msg, ico: Ico) {
-        val was = sayMsg; hush(); if (was === m) return
-        val text = m.shown ?: Md.answerOf(m.content)
-        val sp = Speaker(ctx); say = sp; sayMsg = m; sayIco = ico; ico.setIcon("stop"); Motion.pop(ico)
-        sp.onEnd = { e -> if (say === sp) { hush(); if (e != null) Toaster.show(e) } }
-        sp.feed(text, true)
-    }
-    private fun hush() { val sp = say; say = null; sayMsg = null; val ic = sayIco; sayIco = null; sp?.stop()
-        if (ic != null) { if (ic.isAttachedToWindow) ic.setIcon("speaker") else refreshList() } }   // its row was rebuilt meanwhile: redraw so no stale stop icon stays
 
     // ================================================================ sending
     private var langOk: String? = null
@@ -463,21 +404,20 @@ class MainView(private val ctx: Context, private val pf: Platform) : Shell(ctx),
         setGenerating(true); refreshList(); list.toBottom()
         Tr.prepare(App.messages.filter { it !== m }) {
             m.tl = Tr.target(App.messages)
-            val run = Run(m, talkVoice); val hist = history(m); val web = App.webOn(); val cmod = currentModel(); val model = cmod.optString("id", "xenon-lite"); val mspace = cmod.optString("space").ifEmpty { null }; val mthink = levelOf(cmod); val mreply = Math.max(512, cmod.optInt("maxReply", 0)); genSpace = mspace
+            val run = Run(m); val hist = history(m); val web = App.webOn(); val cmod = currentModel(); val model = cmod.optString("id", "xenon-lite"); val mspace = cmod.optString("space").ifEmpty { null }; val mthink = levelOf(cmod); val mreply = Math.max(512, cmod.optInt("maxReply", 0)); genSpace = mspace
             Bg.stream {
-                val cid: String = try { prep?.invoke() ?: App.chatId!! } catch (e: Throwable) { Bg.ui { Live.clear(); App.messages.remove(m); refreshList(); setGenerating(false); App.busy = false; syncSend(); onPrepFail(e); talkDone(null) }; return@stream }
+                val cid: String = try { prep?.invoke() ?: App.chatId!! } catch (e: Throwable) { Bg.ui { Live.clear(); App.messages.remove(m); refreshList(); setGenerating(false); App.busy = false; syncSend(); onPrepFail(e) }; return@stream }
                 try {
-                    Api.chat(cid, regen, model, 0.7, 0.9, mreply, web, hist, mspace, mthink, voice = run.voice != null) { ev -> Bg.ui { onEvent(run, cid, ev) }; !run.finished || true }
-                    Bg.ui { if (!run.finished) finish(run, cid); talkStreamEnd(run) }
-                } catch (e: Throwable) { Bg.ui { fail(run, e); talkStreamEnd(run) } }
+                    Api.chat(cid, regen, model, 0.7, 0.9, mreply, web, hist, mspace, mthink) { ev -> Bg.ui { onEvent(run, cid, ev) }; !run.finished || true }
+                    Bg.ui { if (!run.finished) finish(run, cid) }
+                } catch (e: Throwable) { Bg.ui { fail(run, e) } }
             }
         }
     }
     private fun onEvent(r: Run, cid: String, ev: JSONObject) {
         val m = r.m
         when (ev.optString("t")) {
-            "delta" -> { val now = System.currentTimeMillis(); if (Live.t0 == 0L) Live.t0 = now; m.content += ev.optString("v"); if (Live.thought == 0L && m.content.contains("</think>")) Live.thought = now; scheduleRender(); talkEvent(r, ev, m.content) }
-            "voice", "audio", "audio_end" -> talkEvent(r, ev, m.content)
+            "delta" -> { val now = System.currentTimeMillis(); if (Live.t0 == 0L) Live.t0 = now; m.content += ev.optString("v"); if (Live.thought == 0L && m.content.contains("</think>")) Live.thought = now; scheduleRender() }
             "status" -> { val v = ev.optString("v"); if (v.isNotEmpty()) Live.status = v else { m.content = ""; Live.status = null }; scheduleRender() }
             "done" -> {
                 r.finished = true; ev.optJSONObject("search")?.let { m.search = it }
@@ -485,8 +425,8 @@ class MainView(private val ctx: Context, private val pf: Platform) : Shell(ctx),
                 m.content = (if (ev.has("final") && !ev.isNull("final")) ev.optString("final") else m.content).trim().ifEmpty { "…" }; finish(r, cid)
             }
             "saved" -> { if (!ev.isNull("id") && ev.has("id") && ev.optLong("id") != 0L) { m.id = ev.optLong("id"); Cache.saveMessages(cid, App.messages) } else Toaster.show("Couldn't save that reply") }
-            "stopped" -> { r.finished = true; Live.clear(); App.messages.remove(m); refreshList(); endRun(); talkDone(null) }
-            "full" -> { r.finished = true; Live.clear(); App.messages.remove(m); refreshList(); setFull(true); endRun(); talkDone(null) }
+            "stopped" -> { r.finished = true; Live.clear(); App.messages.remove(m); refreshList(); endRun() }
+            "full" -> { r.finished = true; Live.clear(); App.messages.remove(m); refreshList(); setFull(true); endRun() }
             "error" -> fail(r, Exception(ev.optString("v")))
         }
     }
@@ -500,9 +440,9 @@ class MainView(private val ctx: Context, private val pf: Platform) : Shell(ctx),
         Cache.saveMessages(cid, App.messages); App.touch()
         val answer = Md.answerOf(m.content).replace(Regex("\\s+"), " ").trim().take(300)
         pf.notifyReply(cid, App.chat(cid)?.title ?: "Xenon", answer, pf.foreground() && App.chatId == cid)
-        maybeSupport(cid); syncSend(); talkDone(Md.split(m.content, false).answer)
+        maybeSupport(cid); syncSend()
     }
-    private fun fail(r: Run, e: Throwable) { if (r.finished) return; r.finished = true; Live.error = Fmt.friendly(e); App.busy = false; setGenerating(false); refreshList(); syncSend(); talkDone(null) }
+    private fun fail(r: Run, e: Throwable) { if (r.finished) return; r.finished = true; Live.error = Fmt.friendly(e); App.busy = false; setGenerating(false); refreshList(); syncSend() }
     private fun endRun() { App.busy = false; setGenerating(false); syncSend() }
     private fun stopGen() {
         if (!App.generating || App.stopping) return; App.stopping = true; val cid = App.chatId

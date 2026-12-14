@@ -204,7 +204,6 @@ input[type=range]::-moz-range-thumb { width: 20px; height: 20px; border-radius: 
   .icon-btn:hover { background: var(--s1); color: var(--text); }
   .chat-item:not(.active):hover .open { background: var(--s1); }
   .side-row:hover, .me:hover, .side-more:hover { background: var(--s1); }
-  .morph .talk:hover { background: var(--s2); }
   .act:hover { color: var(--text); background: var(--s1); }
   .tool-btn:hover, .send:hover:not(:disabled) { background: var(--s2); }
   .chip-x:hover { color: var(--text); }
@@ -244,11 +243,8 @@ input[type=range]::-moz-range-thumb { width: 20px; height: 20px; border-radius: 
 .splash i { width: 8px; height: 8px; border-radius: 50%; background: var(--text); }
 html, body { background: var(--bg); overscroll-behavior-y: none; }
 
-.morph { position: relative; width: 80px; height: 36px; flex: none; }
-.morph .talk, .morph .send { position: absolute; top: 0; }
-.morph .talk { left: 0; color: var(--faint); transition: transform var(--t-move) var(--curve), opacity var(--t-move) var(--curve), background-color var(--t-change) var(--curve); }
-.morph .send { right: 0; overflow: hidden; }
-.morph:not([data-mode=mic]) .talk { transform: translateX(44px) scale(.65); opacity: 0; pointer-events: none; }
+.morph { position: relative; width: 36px; height: 36px; flex: none; }
+.morph .send { position: absolute; top: 0; right: 0; overflow: hidden; }
 .send .ico { position: absolute; left: 8px; top: 8px; transition: transform var(--t-move) var(--curve), opacity var(--t-move) var(--curve); }
 .send .ico-stop { left: 11px; top: 11px; width: 14px; height: 14px; }
 .send .ico-stop rect { fill: currentColor; stroke: none; }

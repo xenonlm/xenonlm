@@ -71,7 +71,6 @@ object Api {
     fun models(): JSONArray = JSONArray(space("models").getString(0))
     fun stop(chatId: String?, base: String = Cfg.SPACE) { space("stop", Session.token(), chatId ?: "", base = base) }
     fun checkLink(url: String): Boolean = space("check_link", Session.token(), url, timeoutMs = 25000).getString(0).trim() == "OK"
-    fun transcribe(b64: String, mode: String): String = space("transcribe", Session.token(), b64, mode, timeoutMs = 180000).getString(0)
     /** one rating to the private feedback store (the server rebuilds and size-checks it); throws unless it was saved */
     fun feedback(payload: String): String { val r = space("feedback", Session.token(), payload, timeoutMs = 30000).getString(0); if (r != "OK" && !r.startsWith("OK ")) throw Exception(r); return r.removePrefix("OK").trim() }
     fun feedbackRetract(names: List<String>) { val r = space("feedback_retract", Session.token(), JSONArray(names).toString(), timeoutMs = 30000).getString(0); if (r != "OK") throw Exception(r) }
@@ -81,14 +80,12 @@ object Api {
         val a = JSONArray(rest("GET", "messages?select=chat_id&content=ilike.*${enc(s)}*&order=id.desc&limit=300").body); val out = HashSet<String>()
         for (i in 0 until a.length()) out.add(a.getJSONObject(i).getString("chat_id")); return out
     }
-    fun warm() { space("warm", Session.token(), timeoutMs = 20000) }
-    fun speak(text: String): String = space("speak", Session.token(), text, timeoutMs = 60000).getString(0)
     fun deleteAccount(password: String): String = space("delete_account", Session.token(), password, timeoutMs = 60000).getString(0)
 
     // ------------------------------------------------------------ the chat stream (server-sent events over a plain POST)
     /** blocks; onEvent gets each event object (t = delta | status | done | saved | stopped | full | error); return false to stop reading */
-    fun chat(chatId: String, regenerate: Boolean, model: String, temperature: Double, topP: Double, maxReply: Int, web: Boolean, history: String, space: String? = null, thinking: String? = null, voice: Boolean = false, onEvent: (JSONObject) -> Boolean) {
-        val body = jsonOf("access_token" to Session.token(), "chat_id" to chatId, "regenerate" to regenerate, "model" to model, "temperature" to temperature, "top_p" to topP, "max_reply" to maxReply, "web" to web, "history" to history).also { if (thinking != null) it.put("thinking", thinking); it.put("now", Ctx.now()); it.put("tz", java.util.TimeZone.getDefault().id); it.put("place", Ctx.place); if (voice) it.put("voice", true) }.toString().toByteArray()
+    fun chat(chatId: String, regenerate: Boolean, model: String, temperature: Double, topP: Double, maxReply: Int, web: Boolean, history: String, space: String? = null, thinking: String? = null, onEvent: (JSONObject) -> Boolean) {
+        val body = jsonOf("access_token" to Session.token(), "chat_id" to chatId, "regenerate" to regenerate, "model" to model, "temperature" to temperature, "top_p" to topP, "max_reply" to maxReply, "web" to web, "history" to history).also { if (thinking != null) it.put("thinking", thinking); it.put("now", Ctx.now()); it.put("tz", java.util.TimeZone.getDefault().id); it.put("place", Ctx.place) }.toString().toByteArray()
         Http.stream("${space ?: Cfg.SPACE}/api/chat", mapOf("Content-Type" to "text/plain", "Accept" to "text/event-stream", "Accept-Encoding" to "identity", "Cache-Control" to "no-cache"), body) { line ->
             if (line.startsWith("data:")) { val o = try { JSONObject(line.substring(5).trim()) } catch (_: Throwable) { null }; if (o != null) onEvent(o) else true } else true
         }
