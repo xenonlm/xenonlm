@@ -16,6 +16,10 @@ self.addEventListener("fetch", (e) => {
     })());
     return;
   }
+  if (url.pathname === "/privacy.json") {
+    e.respondWith(fetch(req).then((r) => { if (r.ok) { const c = r.clone(); caches.open(CACHE).then((k) => k.put(url.pathname, c)); } return r; }).catch(() => caches.match(url.pathname).then((hit) => hit || Response.error())));
+    return;
+  }
   if (url.searchParams.has("v") || url.pathname.startsWith("/vendor/") || /\.(png|jpg)$/.test(url.pathname)) {   // versioned files never change: cache first
     e.respondWith(caches.match(req).then((hit) => hit || fetch(req).then((r) => { if (r.ok) caches.open(CACHE).then((c) => c.put(req, r.clone())); return r; })));
   }

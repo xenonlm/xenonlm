@@ -29,7 +29,6 @@ const IDLE_MS = 10 * 60 * 1000;
 const BOOT_IDLE = Date.now() - (store("xenon.active") || 0) > IDLE_MS;                 // decided before anything touches the clock: was the app unused for 10+ minutes?
 let lastTouch = 0;
 function touch(force) { const n = Date.now(); if (force || n - lastTouch > 15000) { lastTouch = n; store("xenon.active", n); } }
-const seenChats = new Set();
 const state = { user: null, profile: null, chats: [], chatsLoaded: false, chatId: null, messages: [], busy: false, signUp: false, file: null };
 let grP = null;
 const grPs = {};
@@ -225,14 +224,13 @@ async function loadProfile() {
   if (error && error.code !== "PGRST116") { if (!state.profile) { state.profile = { display_name: "You", avatar_path: null }; paintProfile(); } return; }       // network trouble: keep what we have
   state.profile = data || { display_name: "You", avatar_path: null }; paintProfile(); store(ck("profile"), state.profile);
 }
-function paintProfile() { $("me-name").textContent = state.profile.display_name; $("me-avatar").src = avatarUrl(state.profile.avatar_path); }
-$("open-profile").onclick = () => { closeSide(); $("name-input").value = state.profile.display_name; $("pfp-preview").src = avatarUrl(state.profile.avatar_path); $("pfp-menu").hidden = true; $("profile-dlg").showModal(); };
+function paintProfile() { $("me-name").textContent = state.profile.display_name; $("me-avatar").src = avatarUrl(state.profile.avatar_path); $("open-profile").setAttribute("aria-label", state.profile.display_name + ", settings"); }
 $("profile-save").onclick = async () => {
   const name = $("name-input").value.trim().slice(0, 40); if (!name) return $("name-input").focus();
   $("profile-save").disabled = true;
   const { error } = await sb.from("profiles").update({ display_name: name }).eq("id", state.user.id);
   $("profile-save").disabled = false; if (error) return toast("Couldn't save");
-  state.profile.display_name = name; paintProfile(); store(ck("profile"), state.profile); $("pfp-preview").src = avatarUrl(state.profile.avatar_path); closeDlg($("profile-dlg")); toast("Saved");
+  state.profile.display_name = name; paintProfile(); store(ck("profile"), state.profile); $("pfp-preview").src = avatarUrl(state.profile.avatar_path); $("name-input").blur(); toast("Saved");
 };
 $("pfp-pick").onclick = (e) => { e.stopPropagation(); if (!state.profile.avatar_path) return $("pfp-file").click(); const m = $("pfp-menu"); m.hidden = !m.hidden; };
 $("pfp-change").onclick = () => { $("pfp-menu").hidden = true; $("pfp-file").click(); };
@@ -297,12 +295,12 @@ async function cropGif(file, c) {
 }
 const wipeLocal = () => { try { Object.keys(localStorage).filter((k) => k.startsWith(`xenon.${state.user?.id}.`) || k.startsWith("sb-")).forEach((k) => localStorage.removeItem(k)); } catch {} };
 $("sign-out").onclick = async () => {
-  closeDlg($("profile-dlg"));
+  closeDlg($("settings-dlg"));
   if (!(await passwordGate({ title: "Sign out?", text: "Enter your password to sign out.", yes: "Sign out", action: checkPassword }))) return;
   wipeLocal(); await sb.auth.signOut();
 };
 $("delete-account").onclick = async () => {
-  closeDlg($("profile-dlg"));
+  closeDlg($("settings-dlg"));
   const ok = await passwordGate({ title: "Delete your account?", text: "Your login, chats, messages and profile picture are deleted forever. Enter your password to confirm.", yes: "Delete account", danger: true,
     action: async (pw) => { const r = String((await (await api()).predict("/delete_account", { access_token: await token(), password: pw })).data[0]); return r === "OK" ? null : r.replace(/^ERR\s*/, ""); } });
   if (!ok) return;
@@ -329,30 +327,58 @@ async function refreshAll() {
 $("net-retry").onclick = () => refreshAll();
 document.addEventListener("visibilitychange", () => { if (document.visibilityState === "visible" && state.user && Date.now() - lastSync > 20000) refreshAll(); else if (document.visibilityState === "hidden") saveSpot(); });
 window.addEventListener("online", () => refreshAll()); window.addEventListener("offline", () => netBanner(offlineMsg())); window.addEventListener("pagehide", saveSpot);
-function groupOf(iso) {                                                               // exact: Today, Yesterday, "3 days ago" ... "2 weeks ago", then the month
-  const d = new Date(iso), now = new Date(), day = new Date(now.getFullYear(), now.getMonth(), now.getDate()), then = new Date(d.getFullYear(), d.getMonth(), d.getDate());
-  const n = Math.round((day - then) / 864e5);
-  if (n <= 0) return "Today"; if (n === 1) return "Yesterday"; if (n < 7) return `${n} days ago`;
-  if (n < 14) return "Last week"; if (n < 31) return `${Math.floor(n / 7)} weeks ago`;
-  return d.toLocaleDateString("en-US", d.getFullYear() === now.getFullYear() ? { month: "long" } : { month: "long", year: "numeric" });
-}
+const SIDE_LIMIT = 12;
+const side = { q: "", hits: new Set(), open: false, reveal: -1, t: 0, n: 0 };
 let chatSig = "";
+function sideEl(cls, text) { const d = document.createElement("div"); d.className = cls; if (text) d.textContent = text; return d; }
 function renderChats() {
-  const sig = state.chatId + "|" + new Date().toDateString() + "|" + state.chatsLoaded + "|" + state.chats.map((c) => c.id + c.title + c.status + c.updated_at).join(";");
+  const sig = state.chatId + "|" + state.chatsLoaded + "|" + side.q + "|" + side.open + "|" + side.hits.size + "|" + state.chats.map((c) => c.id + c.title + c.status).join(";");
   if (sig === chatSig) return; chatSig = sig;
-  const list = $("chat-list"); list.replaceChildren(); let last = null; const firstPaint = seenChats.size === 0;
-  if (!state.chats.length) { $("top-title").textContent = ""; if (state.chatsLoaded) { const d = document.createElement("div"); d.className = "chat-empty"; d.textContent = "No chats yet."; list.append(d); } else for (let i = 0; i < 5; i++) { const d = document.createElement("div"); d.className = "chat-skel"; list.append(d); } return; }
-  for (const c of state.chats) {
-    const g = groupOf(c.updated_at); if (g !== last) { const h = document.createElement("div"); h.className = "chat-group"; h.textContent = g; list.append(h); last = g; }
-    const row = document.createElement("div"); row.style.setProperty("--i", Math.min(list.childElementCount, 14)); row.className = "chat-item" + (c.id === state.chatId ? " active" : "") + (firstPaint || seenChats.has(c.id) ? "" : " new"); row.dataset.id = c.id; seenChats.add(c.id);
-    const open = document.createElement("button"); open.className = "open"; open.textContent = c.title; open.onclick = () => openChat(c.id);
+  const list = $("chat-list"); list.replaceChildren();
+  $("top-title").textContent = state.chats.find((c) => c.id === state.chatId)?.title || "";
+  if (!state.chats.length) { if (state.chatsLoaded) list.append(sideEl("chat-empty", "No chats yet.")); else for (let i = 0; i < 5; i++) list.append(sideEl("chat-skel")); return sideFade(); }
+  const shown = side.q ? state.chats.filter((c) => c.title.toLowerCase().includes(side.q) || side.hits.has(c.id)) : state.chats;
+  if (!shown.length) { list.append(sideEl("chat-empty", "No chats match")); return sideFade(); }
+  const capped = !side.q && !side.open && shown.length > SIDE_LIMIT;
+  (capped ? shown.slice(0, SIDE_LIMIT) : shown).forEach((c, i) => {
+    const row = document.createElement("div"); row.className = "chat-item" + (c.id === state.chatId ? " active" : ""); row.dataset.id = c.id; if (i < 14) row.style.setProperty("--n", i);
+    if (side.reveal >= 0 && i >= side.reveal) { row.classList.add("reveal"); row.style.setProperty("--i", Math.min(i - side.reveal, 10)); }
+    const open = document.createElement("button"); open.type = "button"; open.className = "open"; open.textContent = c.title; open.onclick = () => openChat(c.id);
     if (c.status === "full") { const t = document.createElement("span"); t.className = "full-tag"; t.textContent = "full"; open.append(t); }
-    const more = document.createElement("button"); more.className = "icon-btn more"; more.setAttribute("aria-label", "Chat options"); more.setAttribute("aria-expanded", "false");
+    const more = document.createElement("button"); more.type = "button"; more.className = "icon-btn more"; more.setAttribute("aria-label", "Chat options"); more.setAttribute("aria-expanded", "false");
     more.onclick = (e) => { e.stopPropagation(); rowMenu(c, more); };
     row.append(open, more); list.append(row);
+  });
+  side.reveal = -1;
+  if (!side.q && shown.length > SIDE_LIMIT) {
+    const m = document.createElement("button"); m.type = "button"; m.className = "side-more" + (side.open ? " open" : "");
+    m.innerHTML = '<span></span><svg><use href="#i-chev-right"/></svg>'; m.firstChild.textContent = side.open ? "Show fewer" : `Older chats · ${shown.length - SIDE_LIMIT}`;
+    m.setAttribute("aria-label", side.open ? "Show fewer chats" : "Show older chats");
+    m.onclick = () => { side.open = !side.open; side.reveal = side.open ? SIDE_LIMIT : -1; renderChats(); if (!side.open) list.scrollTop = 0; };
+    list.append(m);
   }
-  $("top-title").textContent = state.chats.find((c) => c.id === state.chatId)?.title || "";
+  sideFade();
 }
+function sideFade() {
+  const l = $("chat-list"), top = l.scrollTop > 1, bot = l.scrollHeight - l.scrollTop - l.clientHeight > 1;
+  if (l.classList.contains("fade-t") !== top) l.classList.toggle("fade-t", top);
+  if (l.classList.contains("fade-b") !== bot) l.classList.toggle("fade-b", bot);
+}
+$("chat-list").addEventListener("scroll", sideFade, { passive: true });
+function sideFind(raw) {
+  clearTimeout(side.t); const my = ++side.n;
+  side.q = raw.trim().toLowerCase().slice(0, 60); side.hits = new Set(); $("side-clear").hidden = !raw; renderChats();
+  const s = side.q.replace(/[*%_\\,()"]/g, " ").replace(/\s+/g, " ").trim(); if (s.length < 2 || !state.user) return;
+  side.t = setTimeout(async () => {
+    try {
+      const { data, error } = await sb.from("messages").select("chat_id").ilike("content", `%${s}%`).order("id", { ascending: false }).limit(300);
+      if (error || my !== side.n) return; side.hits = new Set(data.map((r) => r.chat_id)); renderChats();
+    } catch {}
+  }, 250);
+}
+$("side-q").addEventListener("input", () => sideFind($("side-q").value));
+$("side-q").addEventListener("keydown", (e) => { if (e.key === "Enter") { e.preventDefault(); $("side-q").blur(); } });
+$("side-clear").onclick = () => { $("side-q").value = ""; sideFind(""); $("side-q").focus(); };
 function rowMenu(c, anchor) {
   const m = $("row-menu"); const open = !m.hidden && m.dataset.id === c.id; closeMenus(); if (open) return;
   const r = anchor.getBoundingClientRect(); m.style.top = r.bottom + 4 + "px"; m.style.left = Math.max(8, r.right - 170) + "px";
@@ -442,7 +468,7 @@ function fillMeta(meta, m, isLast) {
 function copy(text, btn) { navigator.clipboard.writeText(text).then(() => { btn.innerHTML = icon("check"); btn.classList.add("done"); setTimeout(() => { btn.innerHTML = icon("copy"); btn.classList.remove("done"); }, 1400); }); }
 
 // ---------------------------------------------------------------- attachments (text only)
-const OK_EXT = /\.(txt|md|markdown|csv|tsv|json|jsonl|xml|html?|log|ya?ml|ini|toml|srt|vtt|pdf)$/i, AUDIO_EXT = /\.(mp3|wav|m4a|aac|ogg|oga|opus|flac|weba|webm)$/i;
+const OK_EXT = /\.(txt|md|markdown|csv|tsv|json|jsonl|xml|html?|log|ya?ml|ini|toml|srt|vtt|pdf)$/i, AUDIO_EXT = /\.(mp3|wav|m4a|aac|ogg|oga|opus|flac|weba|webm)$/i, MAX_TEXT_BYTES = 2 * 1024 * 1024, MAX_AUDIO_BYTES = 40 * 1024 * 1024;
 $("plus").onclick = (e) => { e.stopPropagation(); const m = $("plus-menu"), open = m.hidden; closeMenus(); if (open) { m.hidden = false; $("plus").setAttribute("aria-expanded", "true"); } };
 // ---- model picker: the list comes from /models.json on the site (not from this file), so a new model appears by editing that file. The page shows the saved list instantly and refreshes it quietly.
 const FALLBACK_MODELS = { default: "xenon-nano", models: [{ id: "xenon-nano", name: "Xenon-Nano", maxReply: 160 }] };
@@ -451,7 +477,7 @@ const currentModel = () => { const id = store("xenon.model"); return modelList.m
 const curLevel = (m) => { const l = store("xenon.level"); return m.levels && m.levels.includes(l) ? l : "base"; };
 let effortOpen = false; const LEVEL_NAME = { base: "Medium", high: "High" };
 function renderModels() {
-  const cur = currentModel(); $("m-file").style.display = cur.files === false ? "none" : "";   // this model cannot read files: hide the upload entry (web search stays)
+  const cur = currentModel();
   $("model-name").textContent = cur.name + (cur.levels && curLevel(cur) === "high" ? " · High" : "");
   if (effortOpen && cur.levels && cur.levels.length) {
     $("model-menu").replaceChildren(...cur.levels.map((lv) => { const b = document.createElement("button"); b.type = "button"; b.className = "menu-item"; b.setAttribute("role", "menuitemradio"); b.setAttribute("aria-checked", String(lv === curLevel(cur))); b.innerHTML = `<span></span><svg><use href="#i-check"/></svg>`; b.firstChild.textContent = LEVEL_NAME[lv] || lv; b.onclick = () => { store("xenon.level", lv); effortOpen = false; closeMenus(); renderModels(); }; return b; }));
@@ -469,13 +495,14 @@ fetch("/models.json", { cache: "no-cache" }).then((r) => (r.ok ? r.json() : null
   if (!j || !Array.isArray(j.models)) return; const ms = j.models.filter((m) => m && typeof m.id === "string" && typeof m.name === "string" && m.id.length < 40 && m.name.length < 24).map((m) => ({ ...m, space: typeof m.space === "string" && /^https:\/\/[a-z0-9-]+\.hf\.space$/.test(m.space) ? m.space : undefined, levels: Array.isArray(m.levels) ? m.levels.filter((l) => l === "base" || l === "high") : undefined, maxReply: Number.isFinite(m.maxReply) ? Math.min(m.maxReply, 4096) : undefined })).slice(0, 8);
   if (!ms.length) return; modelList = { default: ms.some((m) => m.id === j.default) ? j.default : ms[0].id, models: ms }; store("xenon.models", modelList); renderModels();
 }).catch(() => {});
-$("m-file").onclick = () => { closeMenus(); if (!$("m-file").disabled) $("file").click(); };
+$("m-file").onclick = () => { closeMenus(); if (!state.editing) $("file").click(); };
+$("m-web").onclick = (e) => { e.stopPropagation(); toast("Web search isn't available yet"); };
 $("file").onchange = async () => {
   const f = $("file").files[0]; $("file").value = ""; if (!f) return;
-  const audio = AUDIO_EXT.test(f.name) || (f.type.startsWith("audio/") && !OK_EXT.test(f.name));
-  if (!audio && !OK_EXT.test(f.name) && !(f.type === "text/plain" && !/\.[^.]+$/.test(f.name))) return toast("Xenon reads text, Markdown, CSV, JSON, PDF and audio files");
-  if (f.size > (audio ? 40 : 2) * 1024 * 1024) return toast(`That file is too big (max ${audio ? 40 : 2} MB)`);
-  showChip(f.name, audio ? "Listening…" : "Reading…");
+  const audio = AUDIO_EXT.test(f.name);
+  if (!audio && !OK_EXT.test(f.name)) return toast("Xenon reads text, Markdown, CSV, JSON, PDF and audio files");
+  if (f.size > (audio ? MAX_AUDIO_BYTES : MAX_TEXT_BYTES)) return toast(`That file is too big (max ${audio ? 40 : 2} MB)`);
+  state.file = null; showChip(f.name, audio ? "Listening…" : "Reading…"); syncSend();
   try {
     let text = audio ? await speechToText(f, "file") : /\.pdf$/i.test(f.name) || f.type === "application/pdf" ? await pdfText(f) : await f.text();
     text = text.replace(/\r\n/g, "\n").replace(/\u0000/g, "").trim();
@@ -500,7 +527,7 @@ function showChip(name, sub, bad = false) {
   const x = document.createElement("button"); x.type = "button"; x.className = "chip-x"; x.setAttribute("aria-label", "Remove file"); x.innerHTML = icon("x"); x.onclick = () => { clearFile(); syncSend(); };
   c.append(x); row.append(c); row.hidden = false;
 }
-function clearFile() { state.file = null; $("attach-row").replaceChildren(); $("attach-row").hidden = true; }
+function clearFile() { state.file = null; $("attach-row").replaceChildren(); $("attach-row").hidden = true; syncSend(); }
 
 // ---------------------------------------------------------------- voice: speak -> text, and audio files -> text (done on the Xenon server, nothing is saved)
 const MAX_AUDIO_SECS = 360;
@@ -522,7 +549,7 @@ async function speechToText(blob, mode = "dictation") {
   if (r.error) throw new Error(r.error); return r.text || "";
 }
 const rec = { on: false, id: 0, stop: () => {} }, BARS = 27;
-function endRec() { rec.on = false; $("composer").classList.remove("recording"); $("composer").style.height = ""; $("rec-bar").hidden = true; $("rec-bar").classList.remove("busy"); $("rec-dot").hidden = true; $("rec-label").textContent = ""; }
+function endRec() { rec.on = false; queueMicrotask(syncSend); $("composer").classList.remove("recording"); $("composer").style.height = ""; $("rec-bar").hidden = true; $("rec-bar").classList.remove("busy"); $("rec-dot").hidden = true; $("rec-label").textContent = ""; }
 function insertText(t) {
   t = t.trim(); if (!t) return toast("Didn't catch anything");
   const v = input.value; input.value = ((v && !/\s$/.test(v) ? v + " " : v) + t).slice(0, 8000);
@@ -574,22 +601,28 @@ async function startRec() {
   rec.stop = (send) => { if (!ended) finish(send); else if (!send) { rec.id++; endRec(); } };       // cancel also works while it is transcribing
   mr.start(250); raf = requestAnimationFrame(tick);
 }
-$("mic").onclick = startRec; $("rec-done").onclick = () => rec.stop(true); $("rec-cancel").onclick = () => rec.stop(false);
+$("send").addEventListener("click", (e) => { if ($("send").dataset.mode === "mic") { e.preventDefault(); startRec(); } });
+$("talk").onclick = () => toast("Live talk isn't available yet");
+$("rec-done").onclick = () => rec.stop(true); $("rec-cancel").onclick = () => rec.stop(false);
 
 // ---------------------------------------------------------------- composer
 const input = $("input"); let draftT = 0;
 function setGenerating(v) {
-  state.generating = v; state.stopping = false; const b = $("send"); $("mic").disabled = v; try { window.XenonApp?.generating(v, state.chatId || ""); } catch {}
-  b.classList.toggle("stop", v); b.setAttribute("aria-label", v ? "Stop" : "Send"); b.innerHTML = icon(v ? "stop" : "up"); syncSend();
+  state.generating = v; state.stopping = false; try { window.XenonApp?.generating(v, state.chatId || ""); } catch {}
+  syncSend();
 }
 async function stopGen() {
   if (!state.generating || state.stopping) return; state.stopping = true; const cid = state.chatId;
   for (let i = 0; i < 40 && state.generating; i++) { try { await (await api(state.genSpace)).predict("/stop", { access_token: await token(), chat_id: cid || "" }); } catch {} await new Promise((r) => setTimeout(r, 400)); }
 }
+const SEND_LABEL = { mic: "Dictate", send: "Send", stop: "Stop" };
 function syncSend() {
-  if (state.generating) { $("send").disabled = false; return; }
-  if (state.editing) { $("send").disabled = state.busy || (!input.value.trim() && !state.editing.prefix); return; }
-  $("send").disabled = state.busy || (!input.value.trim() && !state.file) || (state.file && !state.file.ok);
+  const b = $("send"), t = input.value.trim(), f = state.file;
+  const on = state.generating || (state.editing ? !state.busy && (!!t || !!state.editing.prefix) : !state.busy && (!!t || !!f) && (!f || f.ok));
+  const mic = !on && !state.generating && $("attach-row").hidden && !state.editing && !rec.on;
+  const mode = state.generating ? "stop" : mic ? "mic" : "send";
+  b.disabled = !on && !mic;
+  if (b.dataset.mode !== mode) { b.dataset.mode = b.parentNode.dataset.mode = mode; b.setAttribute("aria-label", SEND_LABEL[mode]); $("talk").tabIndex = mode === "mic" ? 0 : -1; $("talk").setAttribute("aria-hidden", String(mode !== "mic")); }
 }
 input.addEventListener("input", () => { input.style.height = "auto"; input.style.height = Math.min(input.scrollHeight, 220) + "px"; syncSend(); if (!state.editing && state.user) { clearTimeout(draftT); draftT = setTimeout(() => store(draftKey(), input.value), 300); } });
 $("messages").addEventListener("scroll", () => { clearTimeout(spotT); spotT = setTimeout(saveSpot, 250); }, { passive: true });
@@ -639,11 +672,11 @@ function startEdit(m) {
   const f = m.content.match(FILE_RE);
   state.editing = { m, prefix: f ? f[0] : "" };
   input.value = m.content.slice(state.editing.prefix.length);
-  $("edit-row").hidden = false; clearFile(); $("m-file").disabled = true;
+  $("edit-row").hidden = false; clearFile(); $("m-file").hidden = true;
   if (f) { showChip(f[1], "attached"); $("attach-row").querySelector(".chip-x").onclick = () => { state.editing.prefix = ""; clearFile(); syncSend(); }; }
   input.dispatchEvent(new Event("input")); input.focus(); input.setSelectionRange(input.value.length, input.value.length);
 }
-function stopEdit() { state.editing = null; clearFile(); $("edit-row").hidden = true; $("m-file").disabled = false; input.value = ""; input.dispatchEvent(new Event("input")); }
+function stopEdit() { state.editing = null; clearFile(); $("edit-row").hidden = true; $("m-file").hidden = false; input.value = ""; input.dispatchEvent(new Event("input")); }
 $("edit-cancel").onclick = stopEdit;
 async function submitEdit(text) {
   const { m, prefix } = state.editing; const content = (prefix + text).trim(); if (!content) return;
@@ -734,7 +767,7 @@ async function streamInner(regen, prep) {
   try {
     const withSearch = new Set(state.messages.filter((x) => x !== m && x.role === "assistant" && x.search).slice(-2));       // the page already has the chat: send it, so the server needn't fetch it from the far-away database
     const history = JSON.stringify(state.messages.filter((x) => x !== m && x.content).map((x) => ({ role: x.role, content: x.content, ...(withSearch.has(x) ? { search: { query: x.search.query, results: (x.search.results || []).map(({ domain, title, snippet, url }) => ({ domain, title, snippet, url })) } } : {}) })));
-    for await (const msg of chatEvents({ access_token: await token(), chat_id: chatId, regenerate: regen, model: currentModel().id, temperature: s.temperature, top_p: s.top_p, max_reply: Math.max(s.max_reply, currentModel().maxReply || 0), web: webOn(), history, ...chatExtras() })) {
+    for await (const msg of chatEvents({ access_token: await token(), chat_id: chatId, regenerate: regen, model: currentModel().id, temperature: s.temperature, top_p: s.top_p, max_reply: Math.max(s.max_reply, currentModel().maxReply || 0), web: false, history, ...chatExtras() })) {
       if (msg.t === "delta") {
         if (!t0) t0 = performance.now();
         m.content += msg.v;
@@ -760,7 +793,8 @@ async function streamInner(regen, prep) {
 $("full-new").onclick = newChat; $("new-chat").onclick = newChat; $("top-new").onclick = newChat;
 
 // ---------------------------------------------------------------- drawer
-function openSide() { $("sidebar").classList.add("open"); $("scrim").classList.add("show"); }
+let sideT = 0;
+function openSide() { const sd = $("sidebar"); if (sd.classList.contains("open")) return; sd.classList.add("open", "entering"); $("scrim").classList.add("show"); clearTimeout(sideT); sideT = setTimeout(() => sd.classList.remove("entering"), 700); requestAnimationFrame(sideFade); }
 function closeSide() { $("sidebar").classList.remove("open"); $("scrim").classList.remove("show"); }
 $("open-side").onclick = openSide; $("scrim").onclick = closeSide;
 
@@ -788,14 +822,6 @@ setTimeout(checkBuild, 4000);
   if (data.session) enter(data.session.user); else if (!storedUser()) leave(); else netBanner(offlineMsg());
 })();
 
-
-// ---------------------------------------------------------------- web search: toggle (off by default), source chips, leaving-site warning
-const webOn = () => store("xenon.web") === "1";
-let webAvail = store("xenon.webAvail") !== false;                                     // shown right away; the server confirms it in the background
-function syncWeb() { $("m-web").hidden = !webAvail; $("m-web").setAttribute("aria-checked", String(webOn())); }
-$("m-web").onclick = () => { store("xenon.web", webOn() ? "0" : "1"); syncWeb(); };
-syncWeb();
-(async () => { try { const ms = JSON.parse((await (await api()).predict("/models", {})).data[0]); webAvail = ms.some((x) => x.search); store("xenon.webAvail", webAvail); syncWeb(); } catch {} })();
 
 // Android app: the back button asks the page to close its top-most panel first (true = handled)
 window.__xenonBack = () => {
@@ -829,8 +855,8 @@ function paintUpdate() {
   $("upd-bar").hidden = upd.state !== "downloading"; $("upd-fill").style.width = Math.max(0, upd.progress || 0) + "%";
 }
 window.__xenonUpdateState = (st) => { upd = st; paintUpdate(); };
-$("open-settings").onclick = () => {
-  closeSide();
+$("open-profile").onclick = () => {
+  closeSide(); $("name-input").value = state.profile?.display_name || ""; $("pfp-preview").src = avatarUrl(state.profile?.avatar_path); $("pfp-menu").hidden = true;
   $("set-app").hidden = !NA;
   if (NA) {
     try { const i = JSON.parse(NA.info()); $("set-ver").textContent = i.versionName; $("set-notif").setAttribute("aria-checked", String(!!i.notifications)); } catch {}

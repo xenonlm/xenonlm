@@ -61,7 +61,7 @@ class MainView(private val ctx: Context, private val pf: Platform) : Shell(ctx),
     private val netBanner = LinearLayout(ctx); private val netText = text(ctx, "", 13.5f, Pal.MUTED); private val syncBar = View(ctx)
     private val sidebar = Sidebar(ctx, this); private var scrimView = View(ctx)
     private var avatarBmp: Bitmap? = null; private var netRetry: Runnable? = null; private var lastSync = 0L; private var syncN = 0
-    private var rec: Recorder? = null; private var ear: PhoneEar? = null; private var recId = 0; private var recTick: Runnable? = null
+    private var dict: Dictation? = null; private var recId = 0; private var recTick: Runnable? = null
     private var renderPending = false; private var caretAnim: ValueAnimator? = null; private val supportShown = HashSet<String>(); private var draftT: Runnable? = null
     private class Run(val m: Msg, val voice: Speaker?) { var finished = false }
     private val insetsCb: () -> Unit = { applyInsets() }
@@ -118,7 +118,7 @@ class MainView(private val ctx: Context, private val pf: Platform) : Shell(ctx),
         composer.onEditCancel = { stopEdit() }; composer.onChipRemove = { clearFile(); syncSend() }
         composer.plus.setOnClickListener { plusMenu() }; modelBtn.setOnClickListener { modelMenu() }
         composer.onMic = { startRec() }; composer.onTalk = { Toaster.show("Live talk isn't available yet") }; composer.recDone.setOnClickListener { finishRec(true) }; composer.recCancel.setOnClickListener { finishRec(false) }
-        composer.wave.source = { rec?.levels }; composer.wave.loud = { ear?.loud ?: -1f }
+        composer.wave.source = { dict?.rec?.levels }
         list.onTouchScroll = { App.touch() }
         list.setOnTouchListener { _, e -> if (e.actionMasked == android.view.MotionEvent.ACTION_DOWN) { hideKeyboard(); App.touch() }; false }
         composer.input.setOnFocusChangeListener { _, f -> if (f) postDelayed({ if (list.pinned) list.smoothScrollBy(Math.max(0, (list.getChildAt(list.childCount - 1)?.bottom ?: 0) - list.height), 260) }, 280) }
@@ -276,14 +276,19 @@ class MainView(private val ctx: Context, private val pf: Platform) : Shell(ctx),
     private fun chooseFile() {
         pf.pickFile(Files.ACCEPT) { f ->
             if (f == null) return@pickFile
-            val audio = Files.AUDIO_EXT.matches(f.name); composer.showChip(f.name, if (audio) "Listening…" else "Reading…"); App.file = null; syncSend()
-            val used = App.chat(App.chatId)?.contextTokens ?: 0
-            Bg.run({ Files.read(f, App.chatId, used) }) { r ->
+            val audio = Files.AUDIO_EXT.matches(f.name)
+            if (audio && !Stt.ready(ctx)) return@pickFile Dialogs.sttSetup { readFile(f, true) }
+            readFile(f, audio)
+        }
+    }
+    private fun readFile(f: java.io.File, audio: Boolean) {
+            composer.showChip(f.name, if (audio) "Listening…" else "Reading…"); App.file = null; syncSend()
+            val used = App.chat(App.chatId)?.contextTokens ?: 0; val name = f.name; var shown = -1
+            Bg.run({ Files.read(f, App.chatId, used) { p -> val q = (p * 20).toInt() * 5; if (q != shown && App.file == null && composer.chipName() == name) { shown = q; composer.showChip(name, "Listening… $q%") } } }) { r ->
                 r.onSuccess { a -> App.file = a; composer.showChip(a.name, if (a.ok) "${Fmt.tokens(a.tokens)} tokens" else "Too long: ${Fmt.tokens(a.tokens)} / ${Fmt.tokens(a.allowed)} tokens", !a.ok) }
                  .onFailure { clearFile(); Toaster.show(it.message ?: "Couldn't read that file") }
                 syncSend()
             }
-        }
     }
     private fun slash() {
         val t = composer.text()
@@ -354,35 +359,23 @@ class MainView(private val ctx: Context, private val pf: Platform) : Shell(ctx),
         if (composer.recording || App.generating) return
         Perm.ask(Host.act, Manifest.permission.RECORD_AUDIO) { ok ->
             if (!ok) return@ask Toaster.show("Allow the microphone to dictate")
-            if (PhoneEar.usable(ctx)) { val e = PhoneEar(ctx) { serverEar() }; if (e.start()) { ear = e; beginRec(); return@ask } }
-            warmUp(); val r = Recorder(); if (!r.start()) return@ask Toaster.show("Couldn't start the microphone")
-            rec = r; beginRec()
+            if (!Stt.ready(ctx)) { hideKeyboard(); return@ask Dialogs.sttSetup { startRec() } }
+            val d = Dictation(ctx.applicationContext); if (!d.start()) return@ask Toaster.show("Couldn't start the microphone")
+            dict = d; beginRec()
         }
     }
     private fun beginRec() {
         recId++; composer.showRecording(true); hideKeyboard()
-        val t = object : Runnable { override fun run() { if (!composer.recording) return; val sec = ear?.seconds ?: rec?.seconds ?: return; composer.setTime(sec); if (sec >= Recorder.MAX_SECS - 3) { finishRec(true); return }; postDelayed(this, 250) } }; recTick = t; postDelayed(t, 250)
-    }
-    private fun serverEar() {
-        val e = ear ?: return; ear = null; if (!composer.recording) return
-        warmUp(); val r = Recorder(); if (!r.start()) { recTick?.let { removeCallbacks(it) }; composer.showRecording(false); return Toaster.show("Couldn't start the microphone") }
-        r.startedAt = e.startedAt; rec = r
+        val t = object : Runnable { override fun run() { if (!composer.recording) return; val sec = dict?.seconds ?: return; composer.setTime(sec); if (sec >= Recorder.MAX_SECS - 3) { finishRec(true); return }; postDelayed(this, 250) } }; recTick = t; postDelayed(t, 250)
     }
     private fun finishRec(send: Boolean) {
-        ear?.let { e -> recTick?.let { removeCallbacks(it) }; val my = ++recId
-            if (!send) { e.cancel(); ear = null; composer.showRecording(false); return }
-            composer.setBusy(true, "Finishing…")
-            composer.recCancel.setOnClickListener { recId++; e.cancel(); ear = null; composer.showRecording(false); composer.recCancel.setOnClickListener { finishRec(false) } }
-            e.finish { t -> if (recId != my) return@finish; ear = null; composer.recCancel.setOnClickListener { finishRec(false) }; composer.showRecording(false); insertText(t) }
-            return }
-        val r = rec ?: return; recTick?.let { removeCallbacks(it) }; val my = ++recId
-        if (!send) { r.cancel(); rec = null; composer.showRecording(false); return }
-        composer.setBusy(true, "Transcribing…"); val t0 = System.currentTimeMillis()
-        val tick = object : Runnable { override fun run() { if (recId != my || !composer.recording) return; val s = ((System.currentTimeMillis() - t0) / 1000).toInt(); composer.setBusy(true, if (s < 2) "Transcribing…" else "Transcribing… ${s}s"); postDelayed(this, 1000) } }; postDelayed(tick, 1000)
-        composer.recCancel.setOnClickListener { recId++; rec = null; composer.showRecording(false); composer.recCancel.setOnClickListener { finishRec(false) } }
-        Bg.run({ val wav = r.stop() ?: throw Exception("Didn't catch anything"); val b64 = android.util.Base64.encodeToString(wav, android.util.Base64.NO_WRAP); val j = JSONObject(Api.transcribe(b64, "dictation")); if (j.has("error")) throw Exception(j.getString("error")); j.optString("text") }) { res ->
-            if (recId != my) return@run; rec = null; composer.recCancel.setOnClickListener { finishRec(false) }; composer.showRecording(false)
-            res.onSuccess { t -> post { insertText(t) } }.onFailure { Toaster.show(Fmt.friendly(it)) }
+        val d = dict ?: return; recTick?.let { removeCallbacks(it) }; val my = ++recId
+        if (!send) { d.cancel(); dict = null; composer.showRecording(false); return }
+        composer.setBusy(true, "Finishing…")
+        composer.recCancel.setOnClickListener { recId++; d.cancel(); dict = null; composer.showRecording(false); composer.recCancel.setOnClickListener { finishRec(false) } }
+        Bg.run({ d.finish() }) { res ->
+            if (recId != my) return@run; dict = null; composer.recCancel.setOnClickListener { finishRec(false) }; composer.showRecording(false)
+            res.onSuccess { t -> insertText(t) }.onFailure { Toaster.show(it.message ?: "Couldn't turn that into text") }
         }
     }
     private fun insertText(t0: String) {
@@ -622,7 +615,7 @@ class MainView(private val ctx: Context, private val pf: Platform) : Shell(ctx),
         fun item(icon: String, label: String, color: Int, tap: () -> Unit) = LinearLayout(ctx).apply { orientation = LinearLayout.HORIZONTAL; gravity = Gravity.CENTER_VERTICAL; setPadding(ctx.px(16f), ctx.px(13f), ctx.px(16f), ctx.px(13f)); isClickable = true; pressFx()
             addView(Ico(ctx, icon, 20, 1.8f, color), LinearLayout.LayoutParams(ctx.px(20f), ctx.px(20f)).apply { rightMargin = ctx.px(12f) }); addView(text(ctx, label, 15f, color)); setOnClickListener { tap() } }
         fun bleed() = lp(MATCH, WRAP).apply { leftMargin = -ctx.px(10f); rightMargin = -ctx.px(10f) }
-        list.addView(item("link", "Privacy policy", Pal.MUTED) { pf.openUrl("${Cfg.SITE}/#privacy") }, bleed())
+        list.addView(item("shield", "Privacy policy", Pal.MUTED) { Dialogs.privacy() }, bleed())
         list.addView(item("out", "Sign out", Pal.MUTED) { s.close { signOut() } }, bleed())
         list.addView(item("trash", "Delete account", Pal.DANGER) { s.close { deleteAccount() } }, bleed())
         Dialogs.settings(s, pf.version(), { pf.updateState() }, { pf.checkUpdate() }, { pf.installUpdate() }, { pf.notifOn() }, { on -> pf.setNotif(on) })
@@ -665,7 +658,7 @@ class MainView(private val ctx: Context, private val pf: Platform) : Shell(ctx),
 
     /** back button: close what is open on this screen. Returns true if it did. */
     /** nothing in progress that a rebuild (new light/dark colours) would lose */
-    fun quiet() = !composer.recording && App.editing == null && rec == null
+    fun quiet() = !composer.recording && App.editing == null && dict == null
     fun handleBack(): Boolean {
         if (composer.recording) { finishRec(false); return true }
         if (App.editing != null) { stopEdit(); return true }

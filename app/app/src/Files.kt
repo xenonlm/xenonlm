@@ -10,7 +10,7 @@ import java.io.File
 
 /** decodes any audio file the phone can play (mp3, m4a, ogg, flac...) to 16 kHz mono 16-bit, the form the speech model wants */
 object AudioDecode {
-    fun toWav16k(file: File, maxSecs: Int = 360): ByteArray {
+    fun toPcm16k(file: File, maxSecs: Int = 360): ByteArray {
         val ex = MediaExtractor(); ex.setDataSource(file.path)
         var track = -1; var fmt: MediaFormat? = null
         for (i in 0 until ex.trackCount) { val f = ex.getTrackFormat(i); if ((f.getString(MediaFormat.KEY_MIME) ?: "").startsWith("audio/")) { track = i; fmt = f; break } }
@@ -43,7 +43,7 @@ object AudioDecode {
                 }
             }
         } finally { try { codec.stop() } catch (_: Throwable) {}; codec.release(); ex.release() }
-        return Wav.encode(out.toByteArray())
+        return out.toByteArray()
     }
 }
 
@@ -54,12 +54,12 @@ object Files {
     const val MAX_TEXT = 2 * 1024 * 1024; const val MAX_AUDIO = 40 * 1024 * 1024
 
     /** blocking (call from Bg). Throws a short, readable message. */
-    fun read(f: File, chatId: String?, used: Int): Attached {
+    fun read(f: File, chatId: String?, used: Int, onPart: ((Float) -> Unit)? = null): Attached {
         val name = f.name; val audio = AUDIO_EXT.matches(name)
         if (!audio && !OK_EXT.matches(name)) throw Exception("Xenon reads text, Markdown, CSV, JSON, PDF and audio files")
         if (f.length() > (if (audio) MAX_AUDIO else MAX_TEXT)) throw Exception("That file is too big (max ${if (audio) 40 else 2} MB)")
         var text = when {
-            audio -> { val wav = AudioDecode.toWav16k(f); val b64 = android.util.Base64.encodeToString(wav, android.util.Base64.NO_WRAP); val r = JSONObject(Api.transcribe(b64, "file")); if (r.has("error")) throw Exception(r.getString("error")); r.optString("text") }
+            audio -> Stt.transcribe(Host.act.applicationContext, AudioDecode.toPcm16k(f), onPart)
             name.endsWith(".pdf", true) -> Pdf.text(f.readBytes())
             else -> String(f.readBytes(), Charsets.UTF_8)
         }

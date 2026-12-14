@@ -111,11 +111,11 @@ class Sidebar(ctx: Context, private val act: SideActions) : LinearLayout(ctx) {
         val sep = View(ctx).apply { setBackgroundColor(Pal.LINE) }; addView(sep, lp(MATCH, ctx.px(1f)).apply { topMargin = ctx.px(6f) })
         val foot = LinearLayout(ctx).apply { orientation = HORIZONTAL; gravity = Gravity.CENTER_VERTICAL }
         val me = LinearLayout(ctx).apply { orientation = HORIZONTAL; gravity = Gravity.CENTER_VERTICAL; setPadding(ctx.px(8f), ctx.px(8f), ctx.px(8f), ctx.px(8f)); isClickable = true; pressFx(); setOnClickListener { act.profile() } }
-        me.addView(avatar, LayoutParams(ctx.px(32f), ctx.px(32f))); me.addView(meName.apply { maxLines = 1; ellipsize = TextUtils.TruncateAt.END }, LayoutParams(0, WRAP, 1f).apply { leftMargin = ctx.px(10f) })
-        foot.addView(me, LayoutParams(0, WRAP, 1f))
-        val g = FrameLayout(ctx); val gear = roundIcon(ctx, "gear", 40, 20, Pal.MUTED, Color.TRANSPARENT); gear.setOnClickListener { act.settings() }
-        g.addView(gear, FrameLayout.LayoutParams(ctx.px(40f), ctx.px(40f))); dot.background = box(Pal.TEXT, 999f, ctx, Pal.RAISE, 2f); dot.visibility = GONE; g.addView(dot, FrameLayout.LayoutParams(ctx.px(12f), ctx.px(12f), Gravity.TOP or Gravity.END).apply { topMargin = ctx.px(5f); rightMargin = ctx.px(5f) })
-        foot.addView(g, LayoutParams(ctx.px(40f), ctx.px(40f)).apply { leftMargin = ctx.px(4f) })
+        val face = FrameLayout(ctx); face.addView(avatar, FrameLayout.LayoutParams(ctx.px(32f), ctx.px(32f)))
+        dot.background = box(Pal.TEXT, 999f, ctx, Pal.DRAWER, 2f); dot.visibility = GONE; face.addView(dot, FrameLayout.LayoutParams(ctx.px(11f), ctx.px(11f), Gravity.TOP or Gravity.END).apply { topMargin = -ctx.px(2f); rightMargin = -ctx.px(2f) })
+        face.clipChildren = false; me.clipChildren = false
+        me.addView(face, LayoutParams(ctx.px(32f), ctx.px(32f))); me.addView(meName.apply { maxLines = 1; ellipsize = TextUtils.TruncateAt.END }, LayoutParams(0, WRAP, 1f).apply { leftMargin = ctx.px(10f) })
+        me.contentDescription = "Profile and settings"; foot.addView(me, LayoutParams(0, WRAP, 1f))
         addView(foot, lp(MATCH, WRAP))
     }
     /** the panel ends above the keyboard, and a chat being renamed is scrolled into view, so the box you type in is never under the keys */

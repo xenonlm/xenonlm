@@ -27,80 +27,50 @@ object Wav {
 }
 
 /** how loud the room is: follows steady background (a fan, the AC) down quickly and up slowly, so constant noise reads as silence and only a voice stands out above it */
-class Floor {
-    var db = -60f; private set
-    private var frames = 0
-    fun level(buf: ShortArray, n: Int): Float { var s = 0.0; for (i in 0 until n) { val x = buf[i] / 32768.0; s += x * x }; return (10 * Math.log10(s / Math.max(1, n) + 1e-12)).toFloat() }
-    /** feed one frame's level (dB); returns how far above the room it is */
-    fun above(d: Float): Float {
-        if (frames < 8) { db = if (frames == 0) d else db + (d - db) / (frames + 1); frames++ }
-        else db = if (d < db) db + (d - db) * 0.25f else db + 0.015f                                    // about 0.5 dB a second upward
-        db = db.coerceIn(-90f, -20f); return d - db
-    }
-}
-
 /** speech recorder: 16 kHz mono (exactly what the speech model wants) plus a live spectrum for the waveform */
 class Recorder {
-    companion object { const val RATE = 16000; const val MAX_SECS = 360; const val BARS = 27 }
-    @Volatile var levels = FloatArray(BARS)                 // 0..1 per bar, mirrored, written by the audio thread
+    companion object { const val RATE = 16000; const val MAX_SECS = 360; const val BARS = 27; const val HOP = 128 }
+    private val spec = Spectrum(BARS)
+    val levels: FloatArray get() = spec.levels
     @Volatile var running = false
-    private val pcm = ByteArrayOutputStream(); private var rec: AudioRecord? = null; private var thread: Thread? = null
+    private var data = ByteArray(RATE * 2 * 8); @Volatile var size = 0; private set
+    private val lock = Any(); private var rec: AudioRecord? = null; private var thread: Thread? = null
     var startedAt = 0L
 
     @Suppress("MissingPermission")
     fun start(): Boolean {
         val min = AudioRecord.getMinBufferSize(RATE, AudioFormat.CHANNEL_IN_MONO, AudioFormat.ENCODING_PCM_16BIT)
-        val r = try { AudioRecord(MediaRecorder.AudioSource.VOICE_RECOGNITION, RATE, AudioFormat.CHANNEL_IN_MONO, AudioFormat.ENCODING_PCM_16BIT, Math.max(min, 8192)) } catch (_: Throwable) { return false }
+        val r = try { AudioRecord(MediaRecorder.AudioSource.VOICE_RECOGNITION, RATE, AudioFormat.CHANNEL_IN_MONO, AudioFormat.ENCODING_PCM_16BIT, Math.max(min, 4096)) } catch (_: Throwable) { return false }
         if (r.state != AudioRecord.STATE_INITIALIZED) { r.release(); return false }
-        rec = r; running = true; startedAt = System.currentTimeMillis(); r.startRecording()
+        try { r.startRecording() } catch (_: Throwable) { r.release(); return false }
+        if (r.recordingState != AudioRecord.RECORDSTATE_RECORDING) { r.release(); return false }
+        rec = r; running = true; startedAt = System.currentTimeMillis()
         thread = Thread {
-            val buf = ShortArray(512); val win = FloatArray(512) { (0.5 - 0.5 * Math.cos(2 * Math.PI * it / 511)).toFloat() }; val re = FloatArray(512); val im = FloatArray(512)
+            android.os.Process.setThreadPriority(android.os.Process.THREAD_PRIORITY_URGENT_AUDIO)
+            val hop = ShortArray(HOP); val bytes = ByteArray(HOP * 2)
             while (running) {
-                val n = r.read(buf, 0, 512); if (n <= 0) continue
-                val bytes = ByteArray(n * 2); for (i in 0 until n) { bytes[i * 2] = (buf[i].toInt() and 255).toByte(); bytes[i * 2 + 1] = (buf[i].toInt() shr 8).toByte() }
-                synchronized(pcm) { pcm.write(bytes) }
-                if (n == 512) { gate = ((floor.above(floor.level(buf, n)) - 6f) / 14f).coerceIn(0f, 1f); for (i in 0 until 512) { re[i] = buf[i] / 32768f * win[i]; im[i] = 0f }; fft(re, im); spectrum(re, im) }
+                var got = 0
+                while (got < HOP && running) { val n = r.read(hop, got, HOP - got); if (n <= 0) break; got += n }
+                if (got < HOP) { if (!running) break; continue }
+                for (i in 0 until HOP) { val v = hop[i].toInt(); bytes[i * 2] = (v and 255).toByte(); bytes[i * 2 + 1] = (v shr 8).toByte() }
+                append(bytes); spec.push(hop)
+                if (size >= MAX_SECS * RATE * 2) break
             }
         }.also { it.isDaemon = true; it.start() }
         return true
     }
-    private val bins = FloatArray(256); private val floor = Floor(); private var gate = 0f; private val shown = FloatArray(BARS)
-    /** bars: the voice's spectrum, scaled by how far the frame is above the room (6 dB = nothing, 20 dB = full), rising fast and falling gently */
-    private fun spectrum(re: FloatArray, im: FloatArray) {
-        for (k in 0 until 256) { val mag = Math.sqrt((re[k] * re[k] + im[k] * im[k]).toDouble()).toFloat() / 512f; val db = 20f * Math.log10((mag + 1e-9f).toDouble()).toFloat(); bins[k] = ((db + 80f) / 50f).coerceIn(0f, 1f) }
-        val mid = (BARS - 1) / 2f; val out = FloatArray(BARS)
-        fun binOf(d: Float) = 1 + Math.floor(Math.pow((d / (mid + 1)).toDouble(), 1.5) * 30).toInt()
-        for (i in 0 until BARS) { val d = Math.round(Math.abs(i - mid)).toFloat(); val lo = binOf(d); val hi = Math.max(lo + 1, binOf(d + 1)); var sum = 0f; for (k in lo until hi) sum += bins[k]; out[i] = sum / (hi - lo) }
-        for (i in 0 until BARS) { val t = out[i] * gate; shown[i] += (t - shown[i]) * (if (t > shown[i]) 0.55f else 0.18f) }
-        levels = shown.copyOf()
-    }
-    private fun fft(re: FloatArray, im: FloatArray) {
-        val n = re.size; var j = 0
-        for (i in 1 until n) { var bit = n shr 1; while (j and bit != 0) { j = j xor bit; bit = bit shr 1 }; j = j xor bit; if (i < j) { val t = re[i]; re[i] = re[j]; re[j] = t; val u = im[i]; im[i] = im[j]; im[j] = u } }
-        var len = 2
-        while (len <= n) {
-            val ang = -2 * Math.PI / len; val wr = Math.cos(ang).toFloat(); val wi = Math.sin(ang).toFloat()
-            var i = 0
-            while (i < n) { var cr = 1f; var ci = 0f; for (k in 0 until len / 2) { val a = i + k; val b = a + len / 2; val tr = re[b] * cr - im[b] * ci; val ti = re[b] * ci + im[b] * cr; re[b] = re[a] - tr; im[b] = im[a] - ti; re[a] += tr; im[a] += ti; val nr = cr * wr - ci * wi; ci = cr * wi + ci * wr; cr = nr }; i += len }
-            len = len shl 1
+    private fun append(b: ByteArray) {
+        synchronized(lock) {
+            if (size + b.size > data.size) data = data.copyOf(Math.min(MAX_SECS * RATE * 2 + b.size, data.size * 2).coerceAtLeast(size + b.size))
+            System.arraycopy(b, 0, data, size, b.size); size += b.size
         }
     }
+    fun pcm(from: Int, to: Int = size): ByteArray = synchronized(lock) { data.copyOfRange(from.coerceIn(0, size), to.coerceIn(0, size)) }
     val seconds get() = ((System.currentTimeMillis() - startedAt) / 1000).toInt()
-    /** stops and returns a WAV (or null if nothing was captured) */
-    fun stop(): ByteArray? {
-        running = false; try { thread?.join(300) } catch (_: Throwable) {}
+    fun stop(): Int {
+        running = false; try { thread?.join(400) } catch (_: Throwable) {}
         try { rec?.stop() } catch (_: Throwable) {}; try { rec?.release() } catch (_: Throwable) {}; rec = null
-        val b = trim(synchronized(pcm) { pcm.toByteArray() }); return if (b.size < RATE / 5) null else Wav.encode(b)
-    }
-    /** drops the quiet stretch before and after you speak (keeps 0.25 s around the voice): less audio to send and to read, so the text comes back sooner */
-    private fun trim(b: ByteArray): ByteArray {
-        val n = b.size / 2; if (n < RATE) return b
-        fun amp(i: Int) = Math.abs((b[i * 2].toInt() and 255) or (b[i * 2 + 1].toInt() shl 8))
-        val win = RATE / 50; var first = -1; var last = -1; var i = 0
-        while (i + win <= n) { var m = 0; for (k in i until i + win step 4) m = Math.max(m, amp(k)); if (m > 700) { if (first < 0) first = i; last = i + win }; i += win }
-        if (first < 0) return b
-        val pad = RATE / 4; val s = Math.max(0, first - pad); val e = Math.min(n, last + pad)
-        return if (e - s >= n - RATE / 4) b else b.copyOfRange(s * 2, e * 2)
+        return size
     }
     fun cancel() { running = false; try { rec?.stop() } catch (_: Throwable) {}; try { rec?.release() } catch (_: Throwable) {}; rec = null }
 }
@@ -157,75 +127,4 @@ class VoiceGate(private val onLevel: (Float) -> Unit, private val onUtterance: (
         return true
     }
     fun stop() { running = false }
-}
-
-class PhoneEar(private val ctx: android.content.Context, private val onFail: () -> Unit) {
-    companion object {
-        private var deviceBad = false; private var allBad = false
-        fun usable(ctx: android.content.Context): Boolean = !allBad && (android.speech.SpeechRecognizer.isRecognitionAvailable(ctx) || (!deviceBad && android.os.Build.VERSION.SDK_INT >= 31 && android.speech.SpeechRecognizer.isOnDeviceRecognitionAvailable(ctx)))
-    }
-    @Volatile var loud = 0f
-    var startedAt = 0L; val seconds get() = ((System.currentTimeMillis() - startedAt) / 1000).toInt()
-    private var sr: android.speech.SpeechRecognizer? = null; private var onDevice = false
-    private val said = StringBuilder(); private var partial = ""; private var heard = false; private var live = false; private var misses = 0; private var listening = false
-    private var finishing: ((String) -> Unit)? = null
-    private val h = android.os.Handler(android.os.Looper.getMainLooper());
-    private val timeout = Runnable { deliver() }
-
-    fun start(): Boolean { startedAt = System.currentTimeMillis(); live = true; return open(!deviceBad) || open(false) }
-    private fun open(device: Boolean): Boolean {
-        close()
-        val dev = device && android.os.Build.VERSION.SDK_INT >= 31 && android.speech.SpeechRecognizer.isOnDeviceRecognitionAvailable(ctx)
-        if (!dev && !android.speech.SpeechRecognizer.isRecognitionAvailable(ctx)) return false
-        val r = try { if (dev && android.os.Build.VERSION.SDK_INT >= 31) android.speech.SpeechRecognizer.createOnDeviceSpeechRecognizer(ctx) else android.speech.SpeechRecognizer.createSpeechRecognizer(ctx) } catch (_: Throwable) { return false }
-        onDevice = dev; sr = r; r.setRecognitionListener(listener); return listen()
-    }
-    private fun listen(): Boolean = try { sr?.startListening(intent()); listening = sr != null; listening } catch (_: Throwable) { false }
-    private fun again(ms: Long) { h.postDelayed({ if (live && finishing == null) listen() }, ms) }
-    private fun intent() = android.content.Intent(android.speech.RecognizerIntent.ACTION_RECOGNIZE_SPEECH).apply {
-        putExtra(android.speech.RecognizerIntent.EXTRA_LANGUAGE_MODEL, android.speech.RecognizerIntent.LANGUAGE_MODEL_FREE_FORM)
-        putExtra(android.speech.RecognizerIntent.EXTRA_LANGUAGE, "en-US"); putExtra(android.speech.RecognizerIntent.EXTRA_PARTIAL_RESULTS, true)
-        putExtra(android.speech.RecognizerIntent.EXTRA_PREFER_OFFLINE, true); putExtra(android.speech.RecognizerIntent.EXTRA_MAX_RESULTS, 1)
-        putExtra(android.speech.RecognizerIntent.EXTRA_CALLING_PACKAGE, ctx.packageName)
-        putExtra(android.speech.RecognizerIntent.EXTRA_SPEECH_INPUT_COMPLETE_SILENCE_LENGTH_MILLIS, 5000L); putExtra(android.speech.RecognizerIntent.EXTRA_SPEECH_INPUT_POSSIBLY_COMPLETE_SILENCE_LENGTH_MILLIS, 5000L)
-    }
-    private fun best(b: android.os.Bundle?): String = b?.getStringArrayList(android.speech.SpeechRecognizer.RESULTS_RECOGNITION)?.firstOrNull()?.trim().orEmpty()
-    private fun text(): String = (said.toString() + " " + partial).trim().replace(Regex("\\s+"), " ")
-    private val listener = object : android.speech.RecognitionListener {
-        override fun onReadyForSpeech(p: android.os.Bundle?) {}
-        override fun onBeginningOfSpeech() { heard = true }
-        override fun onRmsChanged(db: Float) { loud = ((db + 2f) / 12f).coerceIn(0f, 1f) }
-        override fun onBufferReceived(b: ByteArray?) {}
-        override fun onEndOfSpeech() {}
-        override fun onPartialResults(b: android.os.Bundle?) { val t = best(b); if (t.isNotEmpty()) { partial = t; heard = true } }
-        override fun onEvent(t: Int, b: android.os.Bundle?) {}
-        override fun onResults(b: android.os.Bundle?) {
-            listening = false; val t = best(b).ifEmpty { partial }; if (t.isNotEmpty()) { if (said.isNotEmpty()) said.append(' '); said.append(t) }; partial = ""; misses = 0
-            if (finishing != null) deliver() else if (live) again(60)
-        }
-        override fun onError(code: Int) {
-            listening = false
-            if (finishing != null) return deliver()
-            if (!live) return
-            if (partial.isNotEmpty()) { if (said.isNotEmpty()) said.append(' '); said.append(partial); partial = "" }
-            if (code == android.speech.SpeechRecognizer.ERROR_NO_MATCH || code == android.speech.SpeechRecognizer.ERROR_SPEECH_TIMEOUT) return again(120)
-            if (said.isEmpty() && (!heard || misses >= 2)) {
-                val wasDevice = onDevice; if (wasDevice) deviceBad = true
-                h.post { if (!live || finishing != null) return@post; if (wasDevice && open(false)) return@post
-                    allBad = code == android.speech.SpeechRecognizer.ERROR_INSUFFICIENT_PERMISSIONS || code == 12 || code == 13
-                    live = false; close(); onFail() }
-                return
-            }
-            if (++misses <= 4) again(300)
-        }
-    }
-    fun finish(cb: (String) -> Unit) {
-        live = false; finishing = cb; h.removeCallbacksAndMessages(null)
-        if (!listening) return deliver()
-        try { sr?.stopListening() } catch (_: Throwable) { return deliver() }
-        h.postDelayed(timeout, 2500)
-    }
-    private fun deliver() { val cb = finishing ?: return; finishing = null; h.removeCallbacksAndMessages(null); val t = text(); close(); cb(t) }
-    fun cancel() { live = false; finishing = null; h.removeCallbacksAndMessages(null); close() }
-    private fun close() { val r = sr ?: return; sr = null; try { r.cancel() } catch (_: Throwable) {}; try { r.destroy() } catch (_: Throwable) {} }
 }

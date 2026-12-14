@@ -129,6 +129,57 @@ object Dialogs {
         save.setOnClickListener { s.close(); done(v) }; reset.setOnClickListener { s.close(); done(null) }
         s.show(); Motion.arrive(big, 60L); Motion.arrive(sl, 110L); Motion.arrive(save, 160L)
     }
+    fun privacy() {
+        val ctx = Host.act; val pg = Page("Privacy policy"); val box = LinearLayout(ctx).apply { orientation = LinearLayout.VERTICAL; setPadding(ctx.px(20f), ctx.px(8f), ctx.px(20f), ctx.px(32f)) }
+        pg.add(box)
+        fun draw(raw: String): Boolean {
+            val j = try { org.json.JSONObject(raw) } catch (_: Throwable) { return false }
+            val secs = j.optJSONArray("sections") ?: return false
+            box.removeAllViews(); var k = 0
+            fun put(v: View, mt: Float) { box.addView(v, lp(MATCH, WRAP).apply { topMargin = ctx.px(mt) }); if (k < 14) Motion.arrive(v, 30L * k++) }
+            val up = j.optString("updated").take(20); if (up.isNotEmpty()) put(text(ctx, "Updated $up", 12.5f, Pal.FAINT), 0f)
+            val intro = j.optString("intro").take(2000); if (intro.isNotEmpty()) put(text(ctx, intro, 15.5f, Pal.TEXT, lh = 1.55f), 10f)
+            for (i in 0 until Math.min(30, secs.length())) {
+                val o = secs.optJSONObject(i) ?: continue; val h = o.optString("h").take(120)
+                if (h.isNotEmpty()) put(text(ctx, h, 16.5f, Pal.TEXT, weight = 600, lh = 1.35f), 26f)
+                val ps = o.optJSONArray("p") ?: continue
+                for (q in 0 until Math.min(20, ps.length())) { val t = ps.optString(q).take(2000); if (t.isNotEmpty()) put(text(ctx, t, 15f, Pal.MUTED, lh = 1.55f).apply { setTextIsSelectable(true) }, 8f) }
+            }
+            return box.childCount > 0
+        }
+        val cached = Prefs.str("privacy"); var shown = cached != null && draw(cached)
+        if (!shown) box.addView(text(ctx, "Loading…", 15f, Pal.FAINT))
+        fun load() {
+            Bg.run({ val r = Http.call("GET", Cfg.SITE + "/privacy.json", timeoutMs = 12000); if (r.code != 200 || r.body.length > 200_000) throw Exception("bad"); r.body }) { r ->
+                r.onSuccess { b -> if (b != cached && draw(b)) { Prefs.set("privacy", b); shown = true } }
+                 .onFailure { if (shown) return@onFailure; box.removeAllViews()
+                    box.addView(text(ctx, "Couldn't load the privacy policy. Check your connection.", 15f, Pal.MUTED, lh = 1.5f))
+                    val again = button(ctx, "Try again", "ghost"); again.setOnClickListener { box.removeAllViews(); box.addView(text(ctx, "Loading…", 15f, Pal.FAINT)); load() }
+                    box.addView(again, lp(MATCH, WRAP).apply { topMargin = ctx.px(12f) }) }
+            }
+        }
+        load(); pg.show()
+    }
+    fun sttSetup(ready: () -> Unit) {
+        val ctx = Host.act; val s = Sheet(380, bottom = true); s.title("Speech to text on your phone")
+        val info = text(ctx, "Xenon turns your voice and audio files into text right on this phone, so the sound never leaves it. It needs a one-time ${Stt.SIZE_MB} MB download.", 14.5f, Pal.MUTED, lh = 1.5f)
+        val bar = FrameLayout(ctx).apply { background = box(Pal.S3, 4f, ctx); visibility = View.GONE }; val fill = View(ctx).apply { background = box(Pal.TEXT, 4f, ctx) }; bar.addView(fill, FrameLayout.LayoutParams(0, MATCH))
+        val go = button(ctx, "Download (${Stt.SIZE_MB} MB)", "primary"); val no = button(ctx, "Not now", "ghost")
+        for (b in listOf(go, no)) b.setPadding(ctx.px(21f), ctx.px(15f), ctx.px(21f), ctx.px(15f))
+        s.add(info); s.add(bar, 4f); (bar.layoutParams as LinearLayout.LayoutParams).height = ctx.px(4f); s.add(go, 6f); s.add(no, -6f)
+        var open = true; s.onClose = { open = false }
+        fun set(f: Float) { val w = bar.width.takeIf { it > 0 } ?: return; val lp = fill.layoutParams as FrameLayout.LayoutParams; val t = (w * f.coerceIn(0f, 1f)).toInt(); if (lp.width != t) { lp.width = t; fill.layoutParams = lp } }
+        go.setOnClickListener {
+            if (Stt.downloading) return@setOnClickListener
+            go.isEnabled = false; go.alpha = 0.5f; go.text = "Downloading…"; bar.visibility = View.VISIBLE; Motion.fadeIn(bar); info.setTextColor(Pal.MUTED)
+            Bg.run({ Stt.download(ctx) { f -> if (open) { set(f); go.text = if (f >= 0.92f) "Setting up…" else "Downloading… ${(f / 0.92f * 100).toInt()}%" } } }) { r ->
+                r.onSuccess { if (open) { s.close(); ready() } }
+                 .onFailure { e -> if (!open) return@onFailure; go.isEnabled = true; go.alpha = 1f; go.text = "Try again"; bar.visibility = View.GONE; set(0f); info.text = e.message ?: "Couldn't download the speech model"; info.setTextColor(Pal.DANGER) }
+            }
+        }
+        no.setOnClickListener { s.close() }
+        s.show(); Motion.arrive(info, 40L); Motion.arrive(go, 90L); Motion.arrive(no, 130L)
+    }
     fun notifOffer(turnOn: () -> Unit) {
         val ctx = Host.act; val s = Sheet(380, bottom = true); s.title("Know when Xenon is done")
         s.add(text(ctx, "A reply finished while you were away. Turn on notifications and you'll get a quiet heads-up next time.", 14.5f, Pal.MUTED, lh = 1.5f))

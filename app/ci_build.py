@@ -25,10 +25,13 @@ android {{
   compileOptions {{ sourceCompatibility = JavaVersion.VERSION_17; targetCompatibility = JavaVersion.VERSION_17 }}
   kotlinOptions {{ jvmTarget = "17" }}
   lint {{ checkReleaseBuilds = false; abortOnError = false }}
+  packaging {{ jniLibs {{ useLegacyPackaging = true }} }}
 }}
 dependencies {{
   implementation("com.google.mlkit:translate:17.0.3")
   implementation("com.google.mlkit:language-id:17.0.6")
+  implementation("com.alphacephei:vosk-android:0.3.47")
+  implementation("net.java.dev.jna:jna:5.13.0@aar")
 }}
 ''')
 r = sh(f"gradle --no-daemon --console=plain assembleRelease 2>&1 | tail -n 60", cwd=P, check=False, tail=60)

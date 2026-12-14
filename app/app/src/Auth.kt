@@ -26,7 +26,7 @@ class AuthScreen(ctx: Context, private val pf: Platform, private val onDone: () 
         fun gap(v: View, extraTop: Float = 0f) = lp(MATCH, WRAP).apply { topMargin = ctx.px((if (form.childCount == 0) 0f else 10f) + extraTop) }
         form.addView(email, gap(email)); form.addView(pwRow.first, gap(pwRow.first)); form.addView(err, gap(err))
         form.addView(submit, gap(submit, 6f))
-        val priv = button(ctx, "Privacy policy", "text"); priv.setOnClickListener { pf.openUrl("${Cfg.SITE}/#privacy") }
+        val priv = button(ctx, "Privacy policy", "text"); priv.setOnClickListener { Dialogs.privacy() }
         links.orientation = LinearLayout.HORIZONTAL; links.gravity = Gravity.CENTER; links.addView(toggle, lp(WRAP, WRAP)); links.addView(priv, lp(WRAP, WRAP).apply { leftMargin = ctx.px(4f) }); form.addView(links, gap(links))
         card.addView(form, lp(MATCH, WRAP))
         col.addView(card, LinearLayout.LayoutParams(Math.min(ctx.px(360f), ctx.resources.displayMetrics.widthPixels - ctx.px(40f)), WRAP))

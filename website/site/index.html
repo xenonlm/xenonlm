@@ -29,7 +29,7 @@
     <p class="tag">A small AI model, trained from scratch.</p>
     <div class="stack">
       <a class="btn primary" href="/app">Open the web app</a>
-      <a class="btn" href="/xenonlm.apk" download="XenonLM.apk">Download for Android<small>Version 2.9.5</small></a>
+      <a class="btn" href="/xenonlm.apk" download="XenonLM.apk">Download for Android<small>Version 2.10.4</small></a>
     </div>
     <div class="links">
       <button class="link" id="open-privacy" type="button">Privacy policy</button>
@@ -37,28 +37,12 @@
     </div>
   </main>
 
-  <dialog id="privacy" class="sheet" aria-labelledby="p-title">
-    <div class="sheet-body">
-      <div class="sheet-head"><h2 id="p-title">Privacy policy</h2><button class="x" type="button" data-close aria-label="Close"><svg viewBox="0 0 24 24"><path d="M6 6l12 12M18 6 6 18"/></svg></button></div>
-      <p class="upd">Last updated: 27 November 2026. XenonLM (the "Service") displays no advertising, uses no analytics, tracking scripts or cookies, and does not sell user data or share it for marketing.</p>
-      <h3>Data stored</h3>
-      <ul>
-        <li><b>Account:</b> email address, password (as a one-way hash only), and registration and last sign-in times, held by Supabase in Mumbai, India, until the account is deleted.</li>
-        <li><b>Sign-in sessions:</b> for each device, a session token, IP address and browser type, held by Supabase until sign-out, session expiry or account deletion.</li>
-        <li><b>Profile:</b> display name and picture, held by Supabase until changed or the account is deleted. The picture has a hard-to-guess public address without access control.</li>
-        <li><b>Chat content:</b> chat titles, all messages and AI replies, attached file text, transcripts of sent audio, and any web search queries and results, held by Supabase until the chat or account is deleted.</li>
-        <li><b>Local storage on the device:</b> the login session, chat list, recent messages, drafts and settings, held in the browser until sign-out.</li>
-        <li><b>Approximate location and time:</b> with each message the app sends your local time and time zone, and your approximate place (country and city, derived from your connection by Cloudflare) so Xenon can answer things like the weather. It is used for that message only and is never stored or logged.</li>
-        <li><b>Transient processing:</b> the AI server holds conversations in memory only and discards a chat's working memory within 20 minutes. Voice audio is transcribed in memory and never stored. The AI server logs errors and timings, never message text.</li>
-      </ul>
-      <h3>Recipients</h3>
-      <p>Supabase hosts accounts, data and files; Hugging Face hosts the AI model and speech transcription; Cloudflare delivers the website. Tavily performs web search only when the user enables it (it is off by default) and receives only AI-generated search words; no email address or name is sent. These providers may keep ordinary request logs under their own policies. Chats are not used to train the AI model.</p>
-      <h3>Deletion and control</h3>
-      <p>A chat deleted from the chat menu is removed immediately. Deleting the account (Profile, then Delete account, with the password) removes the login, sessions, profile, picture, chats and messages. Provider backups or logs may briefly retain copies. Signing out clears the copy on that device.</p>
-      <h3>Security</h3>
-      <p>Data is transmitted over HTTPS, each account can access only its own records, and signing out requires the password. The Service is operated by an individual (the "operator"), who has technical access to the database but does not read users' chats.</p>
-      <h3>Terms of use</h3>
-      <p>The Service is free and provided "as is", without warranty. The AI model is small, may produce incorrect or incomplete output, and does not provide medical, legal, financial or psychological advice. The Service is not intended for children under 13.</p>
+  <dialog id="privacy" class="page" aria-labelledby="p-title">
+    <header class="page-bar"><button class="x" type="button" data-close aria-label="Back"><svg viewBox="0 0 24 24"><path d="M19 12H5M11 6l-6 6 6 6"/></svg></button><h2 id="p-title">Privacy policy</h2><span class="page-pad"></span></header>
+    <div class="page-scroll">
+      <article class="page-body" id="p-body" aria-busy="true">
+        <p class="upd" id="p-fail" hidden>The policy couldn't load. Read it at <a href="/privacy.json">xenonlm.com/privacy.json</a>.</p>
+      </article>
     </div>
   </dialog>
 </body>

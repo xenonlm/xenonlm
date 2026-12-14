@@ -18,9 +18,9 @@ import android.widget.TextView
 
 class WaveView(ctx: Context) : View(ctx) {
     private val p = Paint(Paint.ANTI_ALIAS_FLAG).apply { color = Pal.TEXT; alpha = 217 }
-    private val cur = FloatArray(Recorder.BARS) { 0.1f }; private val r = RectF()
-    var source: (() -> FloatArray?)? = null; var loud: (() -> Float)? = null
-    private var running = false; private var last = 0L; private var phase = 0.0; private var hz = 60f; private var late = 0; private var lateStart = 0L
+    private val cur = FloatArray(Recorder.BARS) { 0.12f }; private val r = RectF()
+    var source: (() -> FloatArray?)? = null
+    private var running = false; private var last = 0L; private var hz = 60f; private var late = 0; private var lateStart = 0L
     private val frame = object : Choreographer.FrameCallback { override fun doFrame(t: Long) { if (!running) return; step(t); Choreographer.getInstance().postFrameCallback(this) } }
     override fun onVisibilityAggregated(v: Boolean) { super.onVisibilityAggregated(v); if (v) start() else stop() }
     override fun onDetachedFromWindow() { stop(); super.onDetachedFromWindow() }
@@ -29,21 +29,19 @@ class WaveView(ctx: Context) : View(ctx) {
     private fun step(t: Long) {
         val dt = if (last == 0L) 1f / hz else ((t - last) / 1e9f).coerceIn(0.001f, 0.1f)
         if (last != 0L && hz > 90f) { if (dt > 1.6f / hz) { if (late == 0) lateStart = t; late++ }; if (late > 0 && t - lateStart > 2_000_000_000L) late = 0; if (late >= 8) { hz = Rate.drop(this); late = 0 } }
-        last = t; phase += dt
-        val rise = 1f - Math.exp(-dt / 0.055).toFloat(); val fall = 1f - Math.exp(-dt / 0.16).toFloat()
-        val lv = source?.invoke(); val l = loud?.invoke() ?: -1f; val n = cur.size; val mid = (n - 1) / 2f
-        for (i in 0 until n) {
-            val base = (0.08 + 0.04 * Math.sin(phase * 4.2 + i * 0.7)).toFloat()
-            var target = if (l >= 0f) { val shape = 1f - 0.55f * Math.abs(i - mid) / mid; l * shape * (0.62f + 0.38f * Math.sin(phase * 9.0 + i * 0.55).toFloat()) * 1.25f }
-                else if (lv != null && i < lv.size) Math.min(1f, Math.pow(lv[i].toDouble(), 1.1).toFloat() * 2.1f) else 0f
-            if (target < base) target = base; if (target > 1f) target = 1f
+        last = t
+        val k = dt * 60f; val rise = 1f - Math.pow(0.4, k.toDouble()).toFloat(); val fall = 1f - Math.pow(0.86, k.toDouble()).toFloat()
+        val now = t / 1_000_000.0; val lv = source?.invoke()
+        for (i in cur.indices) {
+            var target = if (lv != null && i < lv.size) Math.min(1f, Math.pow(lv[i].toDouble(), 1.1).toFloat() * 2.1f) else 0f
+            target = Math.max(target, (0.08 + 0.05 * Math.sin(now / 240 + i * 0.7)).toFloat())
             cur[i] += (target - cur[i]) * (if (target > cur[i]) rise else fall)
         }
         invalidate()
     }
     override fun onDraw(c: Canvas) {
         val n = cur.size; val bw = context.fdp(3f); val gap = context.fdp(3f); val total = n * bw + (n - 1) * gap; val x0 = (width - total) / 2f; val full = context.fdp(30f); val rr = bw / 2
-        for (i in 0 until n) { val bh = Math.max(bw, full * cur[i]); val x = x0 + i * (bw + gap); r.set(x, (height - bh) / 2, x + bw, (height + bh) / 2); c.drawRoundRect(r, rr, rr, p) }
+        for (i in 0 until n) { val bh = Math.max(bw, full * cur[i].coerceAtMost(1f)); val x = x0 + i * (bw + gap); r.set(x, (height - bh) / 2, x + bw, (height + bh) / 2); c.drawRoundRect(r, rr, rr, p) }
     }
 }
 
@@ -70,7 +68,7 @@ private const val TOOL_STROKE = 2f
 
 class Composer(ctx: Context) : FrameLayout(ctx) {
     val input = CssEdit(ctx); val send: FrameLayout; val plus: FrameLayout; val talk: FrameLayout
-    private val sendIco: Ico; private val plusIco: Ico; private val col = LinearLayout(ctx); private val attach = LinearLayout(ctx); private val editRow = LinearLayout(ctx); private val tools = LinearLayout(ctx)
+    private val sendIco: Ico; private val upIco: Ico; private val plusIco: Ico; private var morphAt = 0f; private var morphAnim: ValueAnimator? = null; private val col = LinearLayout(ctx); private val attach = LinearLayout(ctx); private val editRow = LinearLayout(ctx); private val tools = LinearLayout(ctx)
     private val recBar = LinearLayout(ctx); val wave = WaveView(ctx); private val recTime = text(ctx, "0:00", 14f, Pal.MUTED); private val recLabel = text(ctx, "", 14f, Pal.MUTED); private val recDot = Dot(ctx)
     val recDone: FrameLayout; val recCancel: FrameLayout
     var onSend: () -> Unit = {}; var onMic: () -> Unit = {}; var onTalk: () -> Unit = {}; var onStop: () -> Unit = {}; var onTextChanged: () -> Unit = {}; var onEditCancel: () -> Unit = {}; var onChipRemove: () -> Unit = {}
@@ -96,7 +94,7 @@ class Composer(ctx: Context) : FrameLayout(ctx) {
         plus = tool(ctx, "plus", "Add"); plusIco = plus.tag as Ico; tools.addView(plus, LinearLayout.LayoutParams(ctx.px(36f), ctx.px(36f)))
         tools.addView(View(ctx), LinearLayout.LayoutParams(0, 1, 1f))
         talk = roundIcon(ctx, "wave", 36, 20, Pal.FAINT, Color.TRANSPARENT, Pal.S1, TOOL_STROKE).apply { contentDescription = "Live talk, not available yet" }; talk.setOnClickListener { onTalk() }; tools.addView(talk, LinearLayout.LayoutParams(ctx.px(36f), ctx.px(36f)).apply { rightMargin = ctx.px(8f) })
-        send = FrameLayout(ctx); sendIco = Ico(ctx, "up", 20, TOOL_STROKE, Pal.TEXT); send.addView(sendIco, LayoutParams(WRAP, WRAP, Gravity.CENTER)); send.background = box(Pal.S1, 999f, ctx); send.isClickable = true; send.pressFx(); send.alpha = 0.18f
+        send = FrameLayout(ctx); sendIco = Ico(ctx, "mic", 20, TOOL_STROKE, Pal.TEXT); upIco = Ico(ctx, "up", 20, TOOL_STROKE, Pal.TEXT).apply { alpha = 0f }; send.addView(sendIco, LayoutParams(WRAP, WRAP, Gravity.CENTER)); send.addView(upIco, LayoutParams(WRAP, WRAP, Gravity.CENTER)); send.background = box(Pal.S1, 999f, ctx); send.isClickable = true; send.pressFx(); send.alpha = 0.18f
         send.setOnClickListener { if (generating) onStop() else if (micMode) onMic() else onSend() }; tools.addView(send, LinearLayout.LayoutParams(ctx.px(36f), ctx.px(36f)))
         // recording bar: 40 tall (36 + 2 padding), 10 between items
         recBar.orientation = LinearLayout.HORIZONTAL; recBar.gravity = Gravity.CENTER_VERTICAL; recBar.visibility = GONE; recBar.setPadding(ctx.px(2f), ctx.px(2f), ctx.px(2f), ctx.px(2f))
@@ -122,23 +120,37 @@ class Composer(ctx: Context) : FrameLayout(ctx) {
         val was = sendOn; val wasMic = micMode; sendOn = on || generating
         micMode = !sendOn && !generating && attach.visibility == GONE && editRow.visibility == GONE && !recording
         send.isEnabled = sendOn || micMode; send.animate().alpha(if (sendOn || micMode) 1f else 0.18f).setDuration(Motion.CHANGE).setInterpolator(Motion.CURVE).start()
-        if (!generating && (micMode != wasMic || (sendOn && !was))) {
-            sendIco.setIcon(if (micMode) "mic" else "up")
-        }
-        talk.visibility = if (micMode) VISIBLE else GONE; send.contentDescription = if (generating) "Stop" else if (micMode) "Dictate" else "Send"
+        if (!generating) morphTo(if (micMode) 0f else 1f, micMode != wasMic && isLaidOut)
+        send.contentDescription = if (generating) "Stop" else if (micMode) "Dictate" else "Send"
     }
     fun setGenerating(g: Boolean) {
         if (generating == g) return; generating = g; if (g) micMode = false
-        sendIco.setIcon(if (g) "stop" else "up"); sendIco.fillMode(g); sendIco.resize(if (g) 14 else 20); if (g) talk.visibility = GONE
+        morphAnim?.cancel(); sendIco.setIcon(if (g) "stop" else "mic"); sendIco.fillMode(g); sendIco.resize(if (g) 14 else 20)
+        if (g) { talk.visibility = GONE; sendIco.alpha = 1f; sendIco.scaleX = 1f; sendIco.scaleY = 1f; sendIco.rotation = 0f; upIco.alpha = 0f } else morph(morphAt)
+    }
+    private fun morphTo(to: Float, animate: Boolean) {
+        if (to == morphAt && morphAnim?.isRunning != true) return morph(to)
+        morphAnim?.cancel()
+        if (!animate) return morph(to)
+        val from = morphAt
+        morphAnim = ValueAnimator.ofFloat(0f, 1f).apply { duration = Motion.MOVE; interpolator = Motion.CURVE; addUpdateListener { v -> morph(from + (to - from) * (v.animatedValue as Float)) }; start() }
+    }
+    private fun morph(f: Float) {
+        morphAt = f; val shift = context.fdp(44f) * f
+        talk.visibility = if (f >= 1f) GONE else VISIBLE; talk.translationX = shift; talk.alpha = (1f - f * 1.35f).coerceAtLeast(0f); val ts = 1f - 0.35f * f; talk.scaleX = ts; talk.scaleY = ts
+        sendIco.alpha = (1f - f * 1.6f).coerceAtLeast(0f); val ms = 1f - 0.45f * f; sendIco.scaleX = ms; sendIco.scaleY = ms; sendIco.rotation = 90f * f
+        upIco.alpha = ((f - 0.25f) / 0.75f).coerceIn(0f, 1f); val us = 0.55f + 0.45f * f; upIco.scaleX = us; upIco.scaleY = us; upIco.rotation = -90f * (1f - f)
     }
     fun showEdit(on: Boolean) { val was = editRow.visibility == VISIBLE; editRow.visibility = if (on) VISIBLE else GONE; if (on && !was) Motion.fadeIn(editRow) }        // fade only: sliding it would move the text under your finger
+    private var chip = ""
+    fun chipName() = chip
     fun showChip(name: String, sub: String, bad: Boolean = false) {
-        attach.removeAllViews(); val chip = FileChip(context, name, sub, bad); chip.maxChipWidth(context.resources.displayMetrics.widthPixels - context.px(60f))
+        chip = name; attach.removeAllViews(); val chip = FileChip(context, name, sub, bad); chip.maxChipWidth(context.resources.displayMetrics.widthPixels - context.px(60f))
         attach.addView(chip, LinearLayout.LayoutParams(WRAP, WRAP)); val x = chipX { onChipRemove() }
         chip.addView(x, LinearLayout.LayoutParams(context.px(24f), context.px(24f)).apply { leftMargin = context.px(8f); rightMargin = -context.px(4f) })
         if (attach.visibility != VISIBLE) { attach.visibility = VISIBLE; Motion.fadeIn(attach) }
     }
-    fun clearChip() { attach.removeAllViews(); attach.visibility = GONE }
+    fun clearChip() { chip = ""; attach.removeAllViews(); attach.visibility = GONE }
     fun setText(s: String) { input.setText(s); input.setSelection(input.text.length) }
     fun text(): String = input.text.toString()
 
