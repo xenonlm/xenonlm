@@ -30,6 +30,79 @@ XenonLM lives at xenonlm.com. It is not connected to other products or websites 
   - Slash commands: /export saves a chat as a JSONL file, /clear removes every message in a chat, /help lists the commands.
   - Rating a reply sends that chat, up to that reply, privately to the developer so problems can be fixed. Once sent, it may not be deleted.
 
+## Languages
+
+- Xenon-Nano reads and writes English only.
+- Android app: messages in other languages are translated to English on the phone, using Google's on-device translator (ML Kit), which covers more than 50 languages. Xenon answers in English and the reply is translated back, marked "translated". The first time a language is used, the phone downloads that language pack once. The translation happens on the device and is not sent to any server.
+- Android app, unsupported language: the message is not sent. A notice says "Xenon can't read that language yet. Please write in English."
+- Web app: there is no translation. A message written mostly in a non-Latin alphabet (for example Arabic, Russian, Chinese or Japanese) is not sent. A notice says "Xenon only understands English for now. Please write in English." Other languages in the Latin alphabet are sent as typed, but Xenon may not understand them well.
+
+## How to use XenonLM
+
+The chat list is in the side panel. On a phone, open it with the menu button at the top left. Settings opens when you tap your name and photo at the bottom of the side panel.
+
+### Create an account
+1. Open the Android app, or go to https://xenonlm.com/app.
+2. Tap "Create an account".
+3. Enter your email and a password of at least 6 characters, then tap "Create account".
+4. If you are asked to confirm your email, open the link in the email XenonLM sent, then come back and sign in.
+
+### Sign in
+1. Enter your email and password.
+2. Tap "Sign in".
+There is no password reset in the apps yet.
+
+### Sign out (needs your password)
+1. Open Settings.
+2. Tap "Sign out".
+3. Enter your password and confirm. Without the right password you stay signed in.
+
+### Delete your account (needs your password)
+1. Open Settings.
+2. Tap "Delete account".
+3. Enter your password and confirm.
+Your login, chats, messages and profile picture are deleted forever. This cannot be undone.
+
+### Change your profile picture
+1. Open Settings.
+2. Tap your photo at the top.
+3. Pick "Change photo", or "Remove photo" to go back to none. With no photo set, tapping it opens the picker directly.
+4. Choose a PNG, JPG, WebP or GIF, move it into place, then confirm.
+GIFs can be up to 15 MB and stay animated.
+
+### Change your display name
+1. Open Settings.
+2. Edit "Display name" (up to 40 characters).
+3. Tap "Save".
+
+### Start, rename or delete chats
+- New chat: tap "New chat" in the side panel.
+- Find a chat: use the search box in the side panel.
+- Rename or delete one chat: open the chat, then tap the three dots next to its name in the side panel (on a computer they also show when you hover over any chat). Choose "Rename" or "Delete".
+- Delete several chats (Android): press and hold a chat to start selecting, tap the others, then tap the trash icon and confirm.
+Deleted chats are gone for good, with every message in them.
+
+### Work with messages
+- Copy: tap the copy icon under a message.
+- Edit a message you sent: tap the pencil icon under it, change the text, and send.
+- New answer: tap "Regenerate" under Xenon's latest reply.
+- Dictate: tap the microphone in the message box and speak. The words are typed for you to send.
+- Export a chat (Android): type /export and send. The chat is saved as a JSONL file.
+- Clear a chat (Android): type /clear and send. Every message in that chat is removed.
+- List the commands (Android): type /help and send.
+
+### Report a bad reply (Android)
+1. Tap the thumbs-down icon under Xenon's reply.
+2. Optionally write what went wrong, then tap "Save".
+Rating sends the whole chat, up to that reply, privately to the developer. Once sent, it may not be deleted. Thumbs-up sends a good rating the same way. The web app has no rating buttons.
+
+### Update the app
+- Android: a dot on your profile picture means a new version is ready. Open Settings and look under "App", then tap "Update". Android may ask you to allow the install. The app also checks for updates by itself once each time it opens.
+- Web app: nothing to do. It updates itself. If a new version comes out while the page is open, it reloads the next time you return to it and are not typing or waiting for a reply.
+
+### Reply notifications (Android)
+Open Settings and turn on "Reply notifications" to be told when Xenon finishes a reply while you are in another app.
+
 ## Privacy
 
 This is the complete privacy policy, word for word:
