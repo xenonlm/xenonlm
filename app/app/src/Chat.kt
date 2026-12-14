@@ -26,6 +26,7 @@ import java.io.File
 /** what the screens need from the phone itself */
 interface Platform {
     fun pickFile(accept: Array<String>, cb: (File?) -> Unit)
+    fun saveFile(name: String, mime: String, cb: (android.net.Uri?) -> Unit)
     fun pickImage(cb: (Uri?) -> Unit)
     fun openUrl(url: String)
     fun generating(on: Boolean)
@@ -56,6 +57,7 @@ class MainView(private val ctx: Context, private val pf: Platform) : Shell(ctx),
     private val modelName = text(ctx, "Xenon-Nano", 15f, Pal.TEXT, weight = 600).apply { maxLines = 1; ellipsize = android.text.TextUtils.TruncateAt.END }
     private val modelBtn = LinearLayout(ctx)
     private val dock = LinearLayout(ctx); private val composer = Composer(ctx); private val fullBanner = LinearLayout(ctx)
+    private val palette = CmdPalette(ctx) { c -> if (c.takesArg) { composer.setText("/" + c.name + " "); composer.input.requestFocus() } else runCmd(c, "") }
     private val netBanner = LinearLayout(ctx); private val netText = text(ctx, "", 13.5f, Pal.MUTED); private val syncBar = View(ctx)
     private val sidebar = Sidebar(ctx, this); private var scrimView = View(ctx)
     private var avatarBmp: Bitmap? = null; private var netRetry: Runnable? = null; private var lastSync = 0L; private var syncN = 0
@@ -91,7 +93,7 @@ class MainView(private val ctx: Context, private val pf: Platform) : Shell(ctx),
         dock.orientation = LinearLayout.VERTICAL; dock.setBackgroundColor(Pal.BG)
         fullBanner.orientation = LinearLayout.HORIZONTAL; fullBanner.gravity = Gravity.CENTER_VERTICAL; fullBanner.background = box(Pal.S1, 999f, ctx); fullBanner.setPadding(ctx.px(18f), ctx.px(8f), ctx.px(8f), ctx.px(8f)); fullBanner.visibility = GONE
         fullBanner.addView(text(ctx, "This chat is full.", 14f, Pal.MUTED), LinearLayout.LayoutParams(0, WRAP, 1f)); val fn = button(ctx, "New chat", "primary", small = true); fn.setOnClickListener { newChat() }; fullBanner.addView(fn, LinearLayout.LayoutParams(WRAP, WRAP).apply { leftMargin = ctx.px(12f) })
-        dock.addView(fullBanner, LinearLayout.LayoutParams(MATCH, WRAP).apply { bottomMargin = ctx.px(10f) }); composer.isClickable = true; dock.addView(composer, LinearLayout.LayoutParams(MATCH, WRAP))
+        dock.addView(fullBanner, LinearLayout.LayoutParams(MATCH, WRAP).apply { bottomMargin = ctx.px(10f) }); composer.isClickable = true; dock.addView(palette, LinearLayout.LayoutParams(MATCH, WRAP).apply { bottomMargin = ctx.px(8f); leftMargin = ctx.px(2f); rightMargin = ctx.px(2f) }); dock.addView(composer, LinearLayout.LayoutParams(MATCH, WRAP))
         mainLayer.addView(dock, FrameLayout.LayoutParams(MATCH, WRAP, Gravity.BOTTOM))
         // shell parts
         scrimView.setBackgroundColor(Pal.DRAWER); scrimView.visibility = GONE; scrimView.setOnClickListener { close() }
@@ -112,7 +114,7 @@ class MainView(private val ctx: Context, private val pf: Platform) : Shell(ctx),
     }
 
     private fun wire() {
-        composer.onSend = { send() }; composer.onStop = { stopGen() }; composer.onTextChanged = { syncSend(); if (App.editing == null) { draftT?.let { removeCallbacks(it) }; val id = App.chatId; val t = composer.text(); draftT = Runnable { Cache.saveDraft(id, t) }; postDelayed(draftT, 300) } }
+        composer.onSend = { send() }; composer.onStop = { stopGen() }; composer.onTextChanged = { syncSend(); slash(); if (App.editing == null) { draftT?.let { removeCallbacks(it) }; val id = App.chatId; val t = composer.text(); draftT = Runnable { Cache.saveDraft(id, t) }; postDelayed(draftT, 300) } }
         composer.onEditCancel = { stopEdit() }; composer.onChipRemove = { clearFile(); syncSend() }
         composer.plus.setOnClickListener { plusMenu() }; modelBtn.setOnClickListener { modelMenu() }
         composer.onMic = { startRec() }; composer.onTalk = { Toaster.show("Live talk isn't available yet") }; composer.recDone.setOnClickListener { finishRec(true) }; composer.recCancel.setOnClickListener { finishRec(false) }
@@ -177,14 +179,14 @@ class MainView(private val ctx: Context, private val pf: Platform) : Shell(ctx),
     override fun newChat() {
         hush(); if (composer.recording) finishRec(false)
         dropFailed(); removeSupport(); if (App.editing != null) stopEdit()
-        App.chatId = null; App.messages = ArrayList(); clearFile(); refreshList(); setFull(false); sidebar.render(); close(); restoreDraft(); list.toBottom(); Motion.arrive(list)
+        App.chatId = null; App.messages = ArrayList(); Commands.setTemp(null, null); clearFile(); refreshList(); setFull(false); sidebar.render(); close(); restoreDraft(); list.toBottom(); Motion.arrive(list)
     }
     override fun open(id: String) { close(); openChat(id) }
     private fun openChat(id: String) {
         if (App.busy) { close(); Toaster.show("Xenon is still replying"); return }
         hush(); if (composer.recording) finishRec(false)
         dropFailed(); removeSupport(); if (App.editing != null) stopEdit()
-        App.chatId = id; clearFile(); close(); sidebar.render(); restoreDraft(); setFull(App.chat(id)?.status == "full")
+        App.chatId = id; Commands.setTemp(null, null); clearFile(); close(); sidebar.render(); restoreDraft(); setFull(App.chat(id)?.status == "full")
         App.messages = arrayListOf(Msg(null, "skel", "")); refreshList(); list.toBottom(); Motion.arrive(list)
         Bg.run({ Cache.messages(id) }) { r ->
             if (App.chatId != id) return@run
@@ -211,7 +213,7 @@ class MainView(private val ctx: Context, private val pf: Platform) : Shell(ctx),
     override fun deleted(c: Chat) {
         Bg.run({ Api.deleteChat(c.id) }) { r ->
             if (r.isFailure) return@run Toaster.show("Delete failed")
-            App.chats.removeAll { it.id == c.id }; Cache.saveChats(App.chats); Cache.forgetChat(c.id); Feedback.forgetChat(c.id)
+            App.chats.removeAll { it.id == c.id }; Cache.saveChats(App.chats); Cache.forgetChat(c.id); Feedback.forgetChat(c.id); Commands.forget(c.id)
             if (App.chatId == c.id) newChat() else sidebar.render(); Toaster.show("Chat deleted")
         }
     }
@@ -281,6 +283,65 @@ class MainView(private val ctx: Context, private val pf: Platform) : Shell(ctx),
                  .onFailure { clearFile(); Toaster.show(it.message ?: "Couldn't read that file") }
                 syncSend()
             }
+        }
+    }
+    private fun slash() {
+        val t = composer.text()
+        if (App.editing != null || !t.startsWith("/")) return palette.hide()
+        if (t.contains('\n')) { val p = if (t.indexOf('\n') == t.length - 1) Commands.parse(t.trim()) else null; if (p != null) { composer.setText(t.trim()); runCmd(p.first, p.second) } else palette.hide(); return }
+        palette.update(Commands.matches(t))
+    }
+    private fun runCmd(c: Cmd, arg: String) {
+        palette.hide(); val cid = App.chatId; val chat = App.chat(cid)
+        when (c.name) {
+            "calc" -> {
+                if (arg.isEmpty()) return Toaster.show("Type math after /calc, like /calc 12*(3+4)")
+                try { composer.setText(arg + " = " + Calc.format(Calc.eval(arg))); composer.input.requestFocus() } catch (e: Calc.Bad) { Toaster.show(e.message ?: "Couldn't work that out") }
+            }
+            "temp" -> {
+                if (arg.isEmpty()) { composer.setText(""); hideKeyboard(); Dialogs.temperature(Commands.temp(cid)) { v -> tempSet(cid, v) }; return }
+                if (arg.equals("default", true) || arg.equals("reset", true)) { composer.setText(""); return tempSet(cid, null) }
+                val v = Commands.readTemp(arg) ?: return Toaster.show("Use a number from 0 to 1.5, like /temp 0.4")
+                composer.setText(""); tempSet(cid, v)
+            }
+            "rename" -> {
+                if (chat == null) return Toaster.show("Send a message first, then rename the chat")
+                composer.setText("")
+                if (arg.isNotEmpty()) { val t = arg.replace(Regex("\\s+"), " ").take(80); if (t != chat.title) renamed(chat, t); Toaster.show("Renamed to \u201C$t\u201D") }
+                else { hideKeyboard(); Dialogs.rename(chat.title) { t -> renamed(chat, t); Toaster.show("Renamed to \u201C$t\u201D") } }
+            }
+            "export" -> {
+                if (chat == null || cid == null) return Toaster.show("Nothing to export yet")
+                composer.setText(""); exportChat(cid, chat.title)
+            }
+            "clear" -> {
+                if (chat == null || cid == null || App.messages.none { it.id != null }) return Toaster.show("This chat is already empty")
+                if (App.busy || App.generating) return Toaster.show("Wait for this reply to finish")
+                composer.setText(""); hideKeyboard()
+                Dialogs.confirm("Clear this chat?", "Every message in \u201C${chat.title}\u201D is removed for good. The chat stays in your list.", "Clear") { clearChat(cid) }
+            }
+        }
+    }
+    private fun tempSet(cid: String?, v: Double?) { Commands.setTemp(cid, v); Toaster.show(if (v == null) "Temperature: model default" else "Temperature for this chat: " + Commands.label(v)) }
+    private fun exportChat(cid: String, title: String) {
+        val name = title.replace(Regex("[^A-Za-z0-9 _-]"), "").trim().replace(Regex("\\s+"), "-").take(40).ifEmpty { "chat" } + ".jsonl"
+        pf.saveFile(name, "application/jsonl") { uri ->
+            if (uri == null) return@saveFile
+            Bg.run({
+                val rows = Api.exportMessages(cid); val sb = StringBuilder()
+                for (i in 0 until rows.length()) { val o = rows.getJSONObject(i); sb.append(org.json.JSONObject().put("role", o.optString("role")).put("content", o.optString("content")).put("timestamp", o.optString("created_at")).toString().replace("\\/", "/")).append('\n') }
+                ctx.contentResolver.openOutputStream(uri, "wt")?.use { it.write(sb.toString().toByteArray(Charsets.UTF_8)) } ?: throw Exception("Couldn't open that file")
+                rows.length()
+            }) { r -> r.onSuccess { n -> Toaster.show("Saved $n message" + (if (n == 1) "" else "s")) }.onFailure { Toaster.show(Fmt.friendly(it)) } }
+        }
+    }
+    private fun clearChat(cid: String) {
+        Bg.run({ Api.deleteAfter(cid, 0); try { Api.reopenChat(cid) } catch (_: Throwable) {} }) { r ->
+            if (r.isFailure) return@run Toaster.show("Couldn't clear this chat")
+            Feedback.forgetAfter(cid, 0)
+            App.chat(cid)?.let { it.status = "active"; it.contextTokens = 0 }; Cache.saveChats(App.chats)
+            if (App.chatId == cid) { App.messages = ArrayList(); Cache.saveMessages(cid, App.messages); setFull(false); refreshList(); Motion.arrive(list) }
+            Toaster.show("Chat cleared")
         }
     }
     private fun clearFile() { App.file = null; composer.clearChip() }
@@ -401,6 +462,7 @@ class MainView(private val ctx: Context, private val pf: Platform) : Shell(ctx),
         if (App.generating) return stopGen()
         val text = composer.text().trim()
         if (App.editing != null) { if ((text.isNotEmpty() || App.editPrefix.isNotEmpty()) && !App.busy) submitEdit(text); return }
+        Commands.parse(text)?.let { (c, arg) -> runCmd(c, arg); return }
         val f = App.file; if ((text.isEmpty() && f == null) || App.busy || (f != null && !f.ok)) return
         if (text.isNotEmpty() && langOk != text) {                                       // first find out what language it is: he only reads English, other languages are translated on the phone
             Tr.detect(text) { l -> if (l != "en" && !Tr.supported(l)) Toaster.show("Xenon can't read that language yet. Please write in English.") else { langOk = text; send() } }
@@ -414,7 +476,7 @@ class MainView(private val ctx: Context, private val pf: Platform) : Shell(ctx),
         val title = Fmt.shortTitle(text.ifEmpty { f?.name ?: "New chat" }); val model = currentModel().optString("id", "xenon-lite"); val hadChat = App.chatId
         stream(false, {
             var cid = hadChat
-            if (cid == null) { val c = Api.newChat(title, "xenon-lite"); cid = c.id; Bg.ui { App.chats.add(0, c); App.chatId = c.id; sidebar.render() } }
+            if (cid == null) { val c = Api.newChat(title, "xenon-lite"); cid = c.id; Commands.adopt(c.id); Bg.ui { App.chats.add(0, c); App.chatId = c.id; sidebar.render() } }
             val saved = Api.addUserMessage(cid, content); Bg.ui { tmp.id = saved.id; refreshList() }; cid
         }) { _ -> App.messages.remove(tmp); refreshList(); composer.setText(text); Toaster.show("Couldn't send. Check your connection.") }
     }
@@ -444,7 +506,7 @@ class MainView(private val ctx: Context, private val pf: Platform) : Shell(ctx),
             Bg.stream {
                 val cid: String = try { prep?.invoke() ?: App.chatId!! } catch (e: Throwable) { Bg.ui { Live.clear(); App.messages.remove(m); refreshList(); setGenerating(false); App.busy = false; syncSend(); onPrepFail(e); talkDone(null) }; return@stream }
                 try {
-                    Api.chat(cid, regen, model, 0.7, 0.9, mreply, web, hist, mspace, mthink, voice = run.voice != null) { ev -> Bg.ui { onEvent(run, cid, ev) }; !run.finished || true }
+                    Api.chat(cid, regen, model, 0.7, 0.9, mreply, web, hist, mspace, mthink, voice = run.voice != null, chatTemp = Commands.temp(cid)) { ev -> Bg.ui { onEvent(run, cid, ev) }; !run.finished || true }
                     Bg.ui { if (!run.finished) finish(run, cid); talkStreamEnd(run) }
                 } catch (e: Throwable) { Bg.ui { fail(run, e); talkStreamEnd(run) } }
             }

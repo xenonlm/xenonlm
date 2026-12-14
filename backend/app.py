@@ -406,6 +406,10 @@ def _x3_context(now, tz, place):
     try: zi = zoneinfo.ZoneInfo(tz)
     except Exception: tz = "UTC"; zi = zoneinfo.ZoneInfo("UTC")
     return {"time": _clean_ctx(now, 40) or datetime.datetime.now(zi).strftime("%a %d %b %Y, %I:%M %p"), "tz": tz, "place": _clean_ctx(place, 80) or tzplace.place(tz)}
+def _temp(v) -> float:
+    try: f = float(v)
+    except (TypeError, ValueError, OverflowError): return -1.0
+    return round(f, 2) if 0.0 <= f <= 1.5 else -1.0
 def _eng(model_id): return ENGINES.get(str(model_id or "")[:40], ENGINE)
 def _x3_prompt_len(msgs, web_on, thinking, now, tz, place, eng=None):
     eng = eng or ENGINE
@@ -414,7 +418,7 @@ def _x3_prompt_len(msgs, web_on, thinking, now, tz, place, eng=None):
     text = eng.render([{"role": "system", "content": engine_x3.sys_text(ctx, web_on, level)}] + hist, tools=[engine_x3.TOOL] if web_on else None, think=False)
     return range(eng.count(text))                                   # only its length is used
 
-def _gen_x3(X3, uid, chat_id, msgs, web_on, thinking, now, tz, place, max_reply, eng=None):
+def _gen_x3(X3, uid, chat_id, msgs, web_on, thinking, now, tz, place, max_reply, eng=None, temp=0.3):
     eng = eng or ENGINE
     """generation for the x3 format: yields stream events; leaves text/stats/search_info in X3 for the shared tail of chat()"""
     ctx = _x3_context(now, tz, place); level = "high" if str(thinking).lower() == "high" else "mid"
@@ -426,7 +430,7 @@ def _gen_x3(X3, uid, chat_id, msgs, web_on, thinking, now, tz, place, max_reply,
         return [{"title": r["title"], "url": r["url"], "content": r["snippet"], "published": None} for r in res], err
     text = ""; info = {}; t0 = time.perf_counter(); first_at = None; last_at = None; active = 0.0; first_n = 0
     with eng.lock:
-        for kind, val in eng.respond(hist, ctx, web_on, level, search_fn, stop_ev, max_reply=max(16, min(int(max_reply), MAX_REPLY if eng is ENGINE else SECOND_MAX_REPLY)), temperature=0.3):
+        for kind, val in eng.respond(hist, ctx, web_on, level, search_fn, stop_ev, max_reply=max(16, min(int(max_reply), MAX_REPLY if eng is ENGINE else SECOND_MAX_REPLY)), temperature=temp):
             if kind == "delta":
                 nowp = time.perf_counter()
                 if first_at is None: first_at = nowp
@@ -472,7 +476,7 @@ def _parse_history(raw):
 MAX_ACTIVE_CHATS = 2            # replies one person may have running at once, so one account cannot fill the shared queue
 _ACTIVE = collections.Counter(); _ACTIVE_LOCK = threading.Lock()
 @app.api(name="chat", concurrency_limit=2, time_limit=180)
-def chat(access_token: str, chat_id: str, regenerate: bool = False, temperature: float = 0.7, top_p: float = 0.9, max_reply: int = MAX_REPLY, web: bool = False, history: str = "", thinking: str = "base", now: str = "", tz: str = "", place: str = "", model_id: str = "") -> Iterator[str]:
+def chat(access_token: str, chat_id: str, regenerate: bool = False, temperature: float = 0.7, top_p: float = 0.9, max_reply: int = MAX_REPLY, web: bool = False, history: str = "", thinking: str = "base", now: str = "", tz: str = "", place: str = "", model_id: str = "", chat_temp: float = -1.0) -> Iterator[str]:
     """Stream Xenon's reply to the last user message of a chat. Yields JSON strings: delta / status / done / full / error."""
     uid = None
     try: uid = user_from_token(access_token)
@@ -484,14 +488,14 @@ def chat(access_token: str, chat_id: str, regenerate: bool = False, temperature:
         if busy:
             yield json.dumps({"t": "error", "v": "You already have replies running. Wait for one to finish."}); return
     try:
-        yield from _chat_inner(access_token, chat_id, regenerate, temperature, top_p, max_reply, web, history, thinking, now, tz, place, model_id)
+        yield from _chat_inner(access_token, chat_id, regenerate, temperature, top_p, max_reply, web, history, thinking, now, tz, place, model_id, chat_temp)
     finally:
         if uid:
             with _ACTIVE_LOCK:
                 _ACTIVE[uid] -= 1
                 if _ACTIVE[uid] <= 0: del _ACTIVE[uid]
 
-def _chat_inner(access_token: str, chat_id: str, regenerate: bool = False, temperature: float = 0.7, top_p: float = 0.9, max_reply: int = MAX_REPLY, web: bool = False, history: str = "", thinking: str = "base", now: str = "", tz: str = "", place: str = "", model_id: str = "") -> Iterator[str]:
+def _chat_inner(access_token: str, chat_id: str, regenerate: bool = False, temperature: float = 0.7, top_p: float = 0.9, max_reply: int = MAX_REPLY, web: bool = False, history: str = "", thinking: str = "base", now: str = "", tz: str = "", place: str = "", model_id: str = "", chat_temp: float = -1.0) -> Iterator[str]:
     """Stream Xenon's reply to the last user message of a chat. Yields JSON strings: delta / status / done / full / error."""
     try:
         T0 = time.perf_counter(); uid = user_from_token(access_token); T_auth = time.perf_counter()
@@ -526,7 +530,7 @@ def _chat_inner(access_token: str, chat_id: str, regenerate: bool = False, tempe
             if not msgs or msgs[-1]["role"] != "user":
                 yield json.dumps({"t": "error", "v": "Nothing to reply to."}); return
         _cap = MAX_REPLY if not XENON_X3 or _eng(model_id) is ENGINE else SECOND_MAX_REPLY
-        max_reply = max(16, min(int(max_reply), _cap)); temperature = max(0.0, min(float(temperature), 1.5)); top_p = max(0.05, min(float(top_p), 1.0))
+        max_reply = max(16, min(int(max_reply), _cap)); chat_temp = _temp(chat_temp); temperature = chat_temp if chat_temp >= 0.0 else max(0.0, min(float(temperature), 1.5)); top_p = max(0.05, min(float(top_p), 1.0))
         web_on = bool(web) and SEARCH_OK
         eng = _eng(model_id) if XENON_X3 else None; ctx_win = int(getattr(eng, "ctx", CTX)) if XENON_X3 and eng is not ENGINE else CTX     # the 412M has a 512-token window
         ids = _x3_prompt_len(msgs, web_on, thinking, now, tz, place, eng) if XENON_X3 else (_build_ids_v4(msgs, web_on, "high" if str(thinking).lower() == "high" else "base") if XENON_V4 else _build_ids(msgs))
@@ -535,7 +539,7 @@ def _chat_inner(access_token: str, chat_id: str, regenerate: bool = False, tempe
             yield json.dumps({"t": "full"}); return
         if XENON_X3:
             X3 = {}
-            yield from _gen_x3(X3, uid, chat_id, msgs, web_on, thinking, now, tz, place, max_reply, eng)
+            yield from _gen_x3(X3, uid, chat_id, msgs, web_on, thinking, now, tz, place, max_reply, eng, chat_temp if chat_temp >= 0.0 else 0.3)
             text, stats, stop_ev, search_info, shown = X3["text"], X3["stats"], X3["stop_ev"], X3["search_info"], X3["shown"]; first_gen = []; prompt = ids
         else:
             text = ""; stats = None; stop_ev = threading.Event(); STOP[(uid, chat_id)] = stop_ev
@@ -611,7 +615,7 @@ async def api_chat(request: Request):
         if len(raw_body) > 3_000_000: return Response("too large", status_code=413, headers=cors)
         b = json.loads(raw_body or b"{}")
         args = dict(access_token=str(b["access_token"]), chat_id=str(b["chat_id"]), regenerate=bool(b.get("regenerate", False)), temperature=float(b.get("temperature", 0.7)), top_p=float(b.get("top_p", 0.9)),
-                    max_reply=int(b.get("max_reply", MAX_REPLY)), web=bool(b.get("web", False)), history=str(b.get("history", "")), thinking=str(b.get("thinking", "base"))[:8], now=str(b.get("now", ""))[:60], tz=str(b.get("tz", ""))[:50], place=str(b.get("place", ""))[:90], model_id=str(b.get("model", ""))[:40])
+                    max_reply=int(b.get("max_reply", MAX_REPLY)), web=bool(b.get("web", False)), history=str(b.get("history", "")), thinking=str(b.get("thinking", "base"))[:8], now=str(b.get("now", ""))[:60], tz=str(b.get("tz", ""))[:50], place=str(b.get("place", ""))[:90], model_id=str(b.get("model", ""))[:40], chat_temp=_temp(b.get("chat_temp", -1.0)))
     except Exception:
         return Response("bad request", status_code=400, headers=cors)
     voice = bool(b.get("voice", False)) if isinstance(b, dict) else False

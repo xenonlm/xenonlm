@@ -124,6 +124,11 @@ class MainActivity : Activity(), Platform {
     }
 
     // ------------------------------------------------------------------ Platform: what the screens ask of the phone
+    private var saveCb: ((android.net.Uri?) -> Unit)? = null
+    override fun saveFile(name: String, mime: String, cb: (android.net.Uri?) -> Unit) {
+        saveCb = cb; val i = Intent(Intent.ACTION_CREATE_DOCUMENT).addCategory(Intent.CATEGORY_OPENABLE).setType(mime).putExtra(Intent.EXTRA_TITLE, name)
+        try { startActivityForResult(i, REQ_SAVE) } catch (e: ActivityNotFoundException) { saveCb = null; cb(null); Toaster.show("No app can save files here") }
+    }
     override fun pickFile(accept: Array<String>, cb: (File?) -> Unit) {
         fileCb = cb; val i = Intent(this, FilePickerActivity::class.java); i.putExtra("title", "Upload a file"); i.putExtra("accept", accept); startActivityForResult(i, REQ_FILE)
     }
@@ -172,6 +177,7 @@ class MainActivity : Activity(), Platform {
     override fun onActivityResult(requestCode: Int, resultCode: Int, data: Intent?) {
         when (requestCode) {
             REQ_FILE -> { val cb = fileCb; fileCb = null; val path = if (resultCode == RESULT_OK) data?.data?.path else null; cb?.invoke(path?.let { File(it) }?.takeIf { it.exists() }) }
+            REQ_SAVE -> { val cb = saveCb; saveCb = null; cb?.invoke(if (resultCode == RESULT_OK) data?.data else null) }
             REQ_IMG -> { val cb = imageCb; imageCb = null; cb?.invoke(if (resultCode == RESULT_OK) data?.data else null) }
             else -> @Suppress("DEPRECATION") super.onActivityResult(requestCode, resultCode, data)
         }
@@ -202,5 +208,5 @@ class MainActivity : Activity(), Platform {
         prefs.edit().putBoolean("notifOffered", true).apply(); root.postDelayed({ if (inForeground) Dialogs.notifOffer { setNotif(true) } }, 700)
     }
 
-    companion object { private const val REQ_FILE = 11; private const val REQ_IMG = 12; private const val REQ_NOTIF = 9 }
+    companion object { private const val REQ_FILE = 11; private const val REQ_IMG = 12; private const val REQ_SAVE = 13; private const val REQ_NOTIF = 9 }
 }

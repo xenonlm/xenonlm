@@ -31,6 +31,8 @@ object Api {
     fun messages(chatId: String): List<Msg> = JSONArray(rest("GET", "messages?select=id,role,content,tokens,tok_per_sec,search&chat_id=eq.${enc(chatId)}&order=id.asc").body).objects().map(::msgOf)
     fun addUserMessage(chatId: String, content: String): Msg = msgOf(JSONObject(rest("POST", "messages?select=id,role,content", jsonOf("chat_id" to chatId, "role" to "user", "content" to content), single = true, returning = true).body))
     fun editMessage(id: Long, content: String) { rest("PATCH", "messages?id=eq.$id", jsonOf("content" to content)) }
+    fun exportMessages(chatId: String): JSONArray = JSONArray(rest("GET", "messages?select=role,content,created_at&chat_id=eq.${enc(chatId)}&order=id.asc&limit=5000").body)
+    fun reopenChat(chatId: String) { rest("PATCH", "chats?id=eq.${enc(chatId)}", jsonOf("status" to "active", "context_tokens" to 0)) }
     fun deleteAfter(chatId: String, id: Long) { rest("DELETE", "messages?chat_id=eq.${enc(chatId)}&id=gt.$id") }
     fun profile(): Pair<String, String?> {
         val uid = Session.userId ?: return "You" to null
@@ -85,8 +87,8 @@ object Api {
 
     // ------------------------------------------------------------ the chat stream (server-sent events over a plain POST)
     /** blocks; onEvent gets each event object (t = delta | status | done | saved | stopped | full | error); return false to stop reading */
-    fun chat(chatId: String, regenerate: Boolean, model: String, temperature: Double, topP: Double, maxReply: Int, web: Boolean, history: String, space: String? = null, thinking: String? = null, voice: Boolean = false, onEvent: (JSONObject) -> Boolean) {
-        val body = jsonOf("access_token" to Session.token(), "chat_id" to chatId, "regenerate" to regenerate, "model" to model, "temperature" to temperature, "top_p" to topP, "max_reply" to maxReply, "web" to web, "history" to history).also { if (thinking != null) it.put("thinking", thinking); it.put("now", Ctx.now()); it.put("tz", java.util.TimeZone.getDefault().id); it.put("place", Ctx.place); if (voice) it.put("voice", true) }.toString().toByteArray()
+    fun chat(chatId: String, regenerate: Boolean, model: String, temperature: Double, topP: Double, maxReply: Int, web: Boolean, history: String, space: String? = null, thinking: String? = null, voice: Boolean = false, chatTemp: Double? = null, onEvent: (JSONObject) -> Boolean) {
+        val body = jsonOf("access_token" to Session.token(), "chat_id" to chatId, "regenerate" to regenerate, "model" to model, "temperature" to temperature, "top_p" to topP, "max_reply" to maxReply, "web" to web, "history" to history).also { if (thinking != null) it.put("thinking", thinking); it.put("now", Ctx.now()); it.put("tz", java.util.TimeZone.getDefault().id); it.put("place", Ctx.place); if (voice) it.put("voice", true); if (chatTemp != null) it.put("chat_temp", chatTemp) }.toString().toByteArray()
         Http.stream("${space ?: Cfg.SPACE}/api/chat", mapOf("Content-Type" to "text/plain", "Accept" to "text/event-stream", "Accept-Encoding" to "identity", "Cache-Control" to "no-cache"), body) { line ->
             if (line.startsWith("data:")) { val o = try { JSONObject(line.substring(5).trim()) } catch (_: Throwable) { null }; if (o != null) onEvent(o) else true } else true
         }
