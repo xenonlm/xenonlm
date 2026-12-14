@@ -4,18 +4,16 @@ import android.animation.ValueAnimator
 import android.content.Context
 import android.view.View
 import android.widget.LinearLayout
-import java.math.BigDecimal
-import java.math.MathContext
 import java.util.Locale
 
-class Cmd(val name: String, val hint: String, val takesArg: Boolean)
+class Cmd(val name: String, val hint: String)
 
 object Commands {
     val all = listOf(
-        Cmd("export", "Save this chat as a JSONL file, one message per line", false),
-        Cmd("clear", "Remove every message in this chat and keep the chat", false),
-        Cmd("calc", "Work out math and put the answer in the box, like /calc 12*(3+4)", true),
-        Cmd("help", "Show what each command does", false))
+        Cmd("export", "Save this chat as a JSONL file"),
+        Cmd("clear", "Remove every message in this chat"),
+        Cmd("help", "Show what each command does"))
+    fun helpText(): String = "Type / at the start of a message to use one.\n\n" + all.filter { it.name != "help" }.joinToString("\n") { "/" + it.name + ": " + it.hint }
 
     fun parse(t: String): Pair<Cmd, String>? {
         if (!t.startsWith("/")) return null
@@ -27,66 +25,6 @@ object Commands {
         if (!t.startsWith("/") || t.length > 300 || t.contains('\n')) return emptyList()
         val body = t.substring(1); val name = body.takeWhile { !it.isWhitespace() }.lowercase(Locale.US)
         return if (name.length < body.length) all.filter { it.name == name } else all.filter { it.name.startsWith(name) }
-    }
-}
-
-object Calc {
-    class Bad(msg: String) : Exception(msg)
-    fun eval(src: String): Double = P(src.replace('×', '*').replace('÷', '/').replace('−', '-').filterNot { it.isWhitespace() }).parse()
-    fun format(v: Double): String {
-        if (v == Math.rint(v) && Math.abs(v) < 1e15) return v.toLong().toString()
-        val bd = BigDecimal(v).round(MathContext(12)).stripTrailingZeros()
-        return if (Math.abs(v) >= 1e-6 && Math.abs(v) < 1e15) bd.toPlainString() else bd.toString()
-    }
-    private class P(val s: String) {
-        var i = 0; var depth = 0
-        fun parse(): Double {
-            if (s.isEmpty()) throw Bad("Type some math after /calc, like /calc 12*(3+4)")
-            if (s.length > 200) throw Bad("That's too long to work out")
-            val v = expr()
-            if (i != s.length) throw Bad("Couldn't read “" + s.substring(i).take(12) + "”")
-            if (v.isNaN() || v.isInfinite()) throw Bad("That has no finite answer")
-            return v
-        }
-        fun peek(): Char = if (i < s.length) s[i] else '\u0000'
-        fun expr(): Double { var v = term(); while (true) { when (peek()) { '+' -> { i++; v += term() }; '-' -> { i++; v -= term() }; else -> return v } } }
-        fun term(): Double {
-            var v = unary()
-            while (true) {
-                when (peek()) {
-                    '*' -> { i++; v *= unary() }
-                    '/' -> { i++; val d = unary(); if (d == 0.0) throw Bad("Can't divide by zero"); v /= d }
-                    '%' -> { i++; val d = unary(); if (d == 0.0) throw Bad("Can't divide by zero"); v %= d }
-                    else -> return v
-                }
-            }
-        }
-        fun unary(): Double { nest(); try { return when (peek()) { '-' -> { i++; -unary() }; '+' -> { i++; unary() }; else -> power() } } finally { depth-- } }
-        fun power(): Double { val b = atom(); if (peek() == '^') { i++; return Math.pow(b, unary()) }; return b }
-        fun nest() { if (++depth > 60) throw Bad("That's nested too deeply") }
-        fun atom(): Double {
-            val c = peek()
-            if (c == '(') { i++; val v = expr(); if (peek() != ')') throw Bad("A bracket isn't closed"); i++; return v }
-            if (c.isDigit() || c == '.') {
-                val st = i; while (peek().isDigit() || peek() == '.') i++
-                return s.substring(st, i).toDoubleOrNull() ?: throw Bad("Couldn't read the number “" + s.substring(st, i) + "”")
-            }
-            if (c.isLetter()) {
-                val st = i; while (peek().isLetter()) i++; val name = s.substring(st, i).lowercase(Locale.US)
-                when (name) { "pi" -> return Math.PI; "e" -> return Math.E }
-                if (peek() != '(') throw Bad("Unknown name “$name”")
-                i++; val a = expr(); if (peek() != ')') throw Bad("A bracket isn't closed"); i++
-                return when (name) {
-                    "sqrt" -> { if (a < 0) throw Bad("Can't take the square root of a negative number"); Math.sqrt(a) }
-                    "abs" -> Math.abs(a); "sin" -> Math.sin(a); "cos" -> Math.cos(a); "tan" -> Math.tan(a)
-                    "ln" -> { if (a <= 0) throw Bad("ln needs a number above zero"); Math.log(a) }
-                    "log" -> { if (a <= 0) throw Bad("log needs a number above zero"); Math.log10(a) }
-                    "round" -> Math.rint(a); "floor" -> Math.floor(a); "ceil" -> Math.ceil(a)
-                    else -> throw Bad("Unknown function “$name”")
-                }
-            }
-            throw Bad(if (c == '\u0000') "The math ends too early" else "Couldn't read “$c”")
-        }
     }
 }
 

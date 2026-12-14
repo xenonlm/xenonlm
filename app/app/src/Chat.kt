@@ -55,7 +55,7 @@ class MainView(private val ctx: Context, private val pf: Platform) : Shell(ctx),
     private val modelName = text(ctx, "Xenon-Nano", 15f, Pal.TEXT, weight = 600).apply { maxLines = 1; ellipsize = android.text.TextUtils.TruncateAt.END }
     private val modelBtn = LinearLayout(ctx)
     private val dock = LinearLayout(ctx); private val composer = Composer(ctx); private val fullBanner = LinearLayout(ctx)
-    private val palette = CmdPalette(ctx) { c -> if (c.takesArg) { composer.setText("/" + c.name + " "); composer.input.requestFocus() } else runCmd(c, "") }
+    private val palette = CmdPalette(ctx) { c -> runCmd(c, "") }
     private val netBanner = LinearLayout(ctx); private val netText = text(ctx, "", 13.5f, Pal.MUTED); private val syncBar = View(ctx)
     private val sidebar = Sidebar(ctx, this); private var scrimView = View(ctx)
     private var avatarBmp: Bitmap? = null; private var netRetry: Runnable? = null; private var lastSync = 0L; private var syncN = 0
@@ -285,17 +285,13 @@ class MainView(private val ctx: Context, private val pf: Platform) : Shell(ctx),
     private fun runCmd(c: Cmd, arg: String) {
         palette.hide(); val cid = App.chatId; val chat = App.chat(cid)
         when (c.name) {
-            "calc" -> {
-                if (arg.isEmpty()) return composer.shake()
-                try { composer.setText(arg + " = " + Calc.format(Calc.eval(arg))); composer.input.requestFocus() } catch (e: Calc.Bad) { composer.shake() }
-            }
             "export" -> { if (chat == null || cid == null) return composer.shake(); composer.setText(""); exportChat(cid, chat.title) }
             "clear" -> {
                 if (chat == null || cid == null || App.messages.none { it.id != null } || App.busy || App.generating) return composer.shake()
                 composer.setText(""); hideKeyboard()
                 Dialogs.confirm("Clear this chat?", "Every message in \u201C${chat.title}\u201D is removed for good. The chat stays in your list.", "Clear") { clearChat(cid) }
             }
-            "help" -> { composer.setText(""); hideKeyboard(); removeSupport(); val h = Msg(null, "help", ""); App.messages.add(h); adapter.enterMsgs.add(h); refreshList(); list.toBottom() }
+            "help" -> { composer.setText(""); hideKeyboard(); removeSupport(); val h = Msg(null, "help", Commands.helpText()); App.messages.add(h); adapter.enterMsgs.add(h); refreshList(); list.toBottom() }
         }
     }
     private fun exportChat(cid: String, title: String) {
@@ -536,7 +532,6 @@ class MainView(private val ctx: Context, private val pf: Platform) : Shell(ctx),
 
     // ================================================================ row actions
     override fun copy(text: String, done: () -> Unit) { (ctx.getSystemService(Context.CLIPBOARD_SERVICE) as ClipboardManager).setPrimaryClip(ClipData.newPlainText("Xenon", text)); done() }
-    override fun pickCmd(c: Cmd) { composer.setText("/" + c.name + if (c.takesArg) " " else ""); composer.input.requestFocus(); (ctx.getSystemService(Context.INPUT_METHOD_SERVICE) as android.view.inputmethod.InputMethodManager).showSoftInput(composer.input, 0) }
     override fun openSource(r: JSONObject) {
         val url = r.optString("url"); if (!url.startsWith("https://", true)) return Toaster.show("Blocked: that link isn't secure")
         if (r.optBoolean("safe")) return pf.openUrl(url)

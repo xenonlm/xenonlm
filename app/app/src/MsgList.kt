@@ -29,7 +29,6 @@ interface RowActions {
     fun copy(text: String, done: () -> Unit)
     fun edit(m: Msg)
     fun regenerate()
-    fun pickCmd(c: Cmd)
     fun openSource(r: JSONObject)
     fun supportOpen()
     fun supportDismiss()
@@ -254,16 +253,16 @@ class SupportRow(ctx: Context, act: RowActions) : FrameLayout(ctx) {
     }
 }
 
-class HelpRow(ctx: Context, act: RowActions) : LinearLayout(ctx) {
+class HelpRow(ctx: Context, private val act: RowActions) : LinearLayout(ctx) {
+    private val body = text(ctx, "", 16f, Pal.TEXT).apply { setPadding(ctx.px(2f), ctx.px(2f), ctx.px(2f), 0); setTextIsSelectable(true) }
+    private val meta = LinearLayout(ctx)
     init {
-        orientation = VERTICAL; setPadding(ctx.px(2f), ctx.px(4f), 0, 0)
-        addView(text(ctx, "Commands", 16.5f, Pal.TEXT, weight = 600, lh = 1.35f))
-        addView(text(ctx, "Type / at the start of a message to use one. Tap one to start it.", 14.5f, Pal.MUTED, lh = 1.45f), LayoutParams(MATCH, WRAP).apply { topMargin = ctx.px(4f); bottomMargin = ctx.px(10f) })
-        for (c in Commands.all) {
-            val row = LinearLayout(ctx).apply { orientation = VERTICAL; setPadding(ctx.px(14f), ctx.px(11f), ctx.px(14f), ctx.px(11f)); background = box(Pal.S1, 14f, ctx); isClickable = true; pressFx(); setOnClickListener { act.pickCmd(c) } }
-            row.addView(text(ctx, "/" + c.name, 15f, Pal.TEXT, weight = 600, lh = 1.35f)); row.addView(text(ctx, c.hint, 13.5f, Pal.MUTED, lh = 1.45f), LayoutParams(MATCH, WRAP).apply { topMargin = ctx.px(2f) })
-            addView(row, LayoutParams(MATCH, WRAP).apply { topMargin = ctx.px(6f) })
-        }
+        orientation = VERTICAL; addView(body, LayoutParams(MATCH, WRAP))
+        meta.orientation = HORIZONTAL; meta.gravity = Gravity.CENTER_VERTICAL; meta.minimumHeight = ctx.px(32f); addView(meta, LayoutParams(MATCH, WRAP).apply { topMargin = ctx.px(4f) })
+    }
+    fun bind(m: Msg) {
+        body.text = m.content; meta.removeAllViews()
+        meta.addView(actButton(context, "copy", "Copy") { b, ico -> act.copy(m.content) { ico.setIcon("check"); ico.tint = Pal.TEXT; b.postDelayed({ ico.setIcon("copy"); ico.tint = Pal.FAINT }, 1400) } })
     }
 }
 
@@ -309,7 +308,7 @@ class MsgAdapter(private val ctx: Context, private val act: RowActions) : BaseAd
             0 -> (cv as? UserRow ?: UserRow(ctx, act)).also { it.bind(m, parent.width - side * 2) }
             1 -> (cv as? AssistRow ?: AssistRow(ctx, act)).also { it.bind(m, i == lastReal) }
             2 -> (cv as? SupportRow ?: SupportRow(ctx, act))
-            4 -> (cv as? HelpRow ?: HelpRow(ctx, act))
+            4 -> (cv as? HelpRow ?: HelpRow(ctx, act)).also { it.bind(m) }
             else -> cv ?: SkelRow(ctx)
         }
         v.setPadding(side, 0, side, ctx.px(if (m.role == "support") 16f else 22f))
