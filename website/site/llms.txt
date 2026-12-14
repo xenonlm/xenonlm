@@ -1,18 +1,33 @@
 # XenonLM
 
-> XenonLM is a small AI model trained from scratch by an independent developer. You chat with it, Xenon-Nano, in a web app or an Android app. It is free to use.
+> XenonLM is a free AI chat app made by an independent developer. Its AI assistant, Xenon, runs on Xenon-Nano, a small language model with about 412 million parameters, trained from scratch rather than built on another company's model. You can use it in the browser or in an Android app.
+
+XenonLM lives at xenonlm.com. It is not connected to other products or websites with similar names, such as xenonmm.com.
 
 ## Apps
 
-- [Web app](https://xenonlm.com/app): runs in the browser. Sign in with email and password.
-- [Android app](https://xenonlm.com/xenonlm.apk): direct APK download, version %%APPV%%.
+- [Web app](https://xenonlm.com/app): runs in any modern browser and can be installed to the home screen. Sign in with an email and password.
+- [Android app](https://xenonlm.com/xenonlm.apk): installed directly from xenonlm.com as an APK file, not from the Google Play Store. Current version: %%APPV%%.
+- One account works in both apps, and the same chats appear in each.
+
+## The model
+
+- Name: Xenon-Nano. The assistant introduces itself as Xenon from XenonLM.
+- Size: about 412 million parameters. That is far smaller than large commercial models, so it can make mistakes and has limited general knowledge. Check important facts elsewhere.
+- Trained from scratch by the XenonLM developer.
+- Runs on a server hosted on Hugging Face, not on the phone. Replies are streamed as they are written.
+- A reply is at most about 448 tokens long.
+- Web search is not available yet. Xenon answers from what the model learned in training.
 
 ## Features
 
 - Chats are saved to your account and can be searched.
-- Voice dictation for typing messages.
+- Voice dictation for typing messages. On Android, dictation runs on the phone itself.
 - Each reply shows how many tokens it used and how fast it was generated.
-- Android only: select several chats to delete at once; slash commands (/export saves a chat as a JSONL file, /clear removes every message in a chat, /help lists the commands); rating a reply sends that chat to the developer so problems can be fixed.
+- Android only:
+  - Hold a chat to select several and delete them at once.
+  - Slash commands: /export saves a chat as a JSONL file, /clear removes every message in a chat, /help lists the commands.
+  - Rating a reply sends that chat, up to that reply, privately to the developer so problems can be fixed. Once sent, it may not be deleted.
 
 ## Privacy
 
@@ -20,7 +35,17 @@
 
 Full policy: https://xenonlm.com/#privacy
 
+## Common questions
+
+- Is XenonLM free? Yes. There is no paid plan. You can support the developer on Ko-fi.
+- Who makes XenonLM? An independent developer.
+- Is Xenon based on ChatGPT, Gemini, Claude, Llama or Qwen? No. Xenon-Nano was trained from scratch.
+- Is there an iPhone app? No. On iPhone, use the web app in the browser.
+- Is the Android app on Google Play? No. Download it from xenonlm.com.
+
 ## Links
 
 - [Home](https://xenonlm.com/)
-- [Support Xenon](https://ko-fi.com/haytham_idk)
+- [Web app](https://xenonlm.com/app)
+- [Android download](https://xenonlm.com/xenonlm.apk)
+- [Support Xenon on Ko-fi](https://ko-fi.com/haytham_idk)
