@@ -459,7 +459,7 @@ function msgEl(m, isLast) {
 }
 function fillMeta(meta, m, isLast) {
   meta.replaceChildren();
-  if (m.tok_per_sec != null) { const s = document.createElement("span"); s.className = "stat"; s.textContent = `${m.tok_per_sec} tok/s · ${m.tokens} tokens`; meta.append(s); }
+  if (m.tokens != null) { const s = document.createElement("span"); s.className = "stat"; s.textContent = `${m.tok_per_sec > 0 ? `${m.tok_per_sec} tok/s · ` : ""}${m.tokens} ${m.tokens === 1 ? "token" : "tokens"}`; meta.append(s); }
   meta.append(actBtn("copy", "Copy", (e) => copy(splitThink(m.content).answer || m.content, e.currentTarget)));
   if (isLast) meta.append(actBtn("redo", "Regenerate", regenerate));
 }

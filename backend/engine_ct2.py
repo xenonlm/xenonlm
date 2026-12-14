@@ -46,9 +46,10 @@ class Engine:
         return hist, ids
     def _run(self, ids, budget, stop_ev, until=None):
         """yields the decoded text so far after every token; stops on an end token, the stop button, or `until`"""
-        gen = []; t0 = time.perf_counter(); first = None; steps = self._steps(ids, budget)
+        gen = []; t0 = time.perf_counter(); first = None; seen = 0; steps = self._steps(ids, budget)
         try:
             for st in steps:
+                seen += 1
                 if stop_ev.is_set() or st.token_id in (0, 1, 2): break                           # stop button, or an end token (never shown)
                 if first is None: first = time.perf_counter()
                 gen.append(st.token_id); text = self.t.decode(gen)
@@ -58,8 +59,8 @@ class Engine:
             close = getattr(steps, "close", None)
             if close: close()                                                                   # stops the generation if the page left or the user pressed stop
         dt = time.perf_counter() - t0; ttft = (first - t0) if first else dt
-        self.decode_n = getattr(self, "decode_n", 0) + max(0, len(gen) - 1); self.decode_s = getattr(self, "decode_s", 0.0) + max(0.0, dt - ttft)     # for an honest tok/s, however short the reply
-        print(f"nano reply: {len(gen)} tokens in {dt:.2f}s | first token {ttft * 1000:.0f} ms | decode {max(0, len(gen) - 1) / max(1e-6, dt - ttft):.0f} tok/s | prompt {len(ids)} tokens", flush=True)
+        self.decode_n = getattr(self, "decode_n", 0) + max(0, seen - 1); self.decode_s = getattr(self, "decode_s", 0.0) + max(0.0, dt - ttft)     # for an honest tok/s, however short the reply
+        print(f"nano reply: {len(gen)} tokens in {dt:.2f}s | first token {ttft * 1000:.0f} ms | decode {max(0, seen - 1) / max(1e-6, dt - ttft):.0f} tok/s | prompt {len(ids)} tokens", flush=True)
         yield self.t.decode(gen)
     def respond(self, hist, ctx, web_on, level, search_fn, stop_ev, max_reply=160, temperature=0.3):
         self.decode_n = 0; self.decode_s = 0.0
