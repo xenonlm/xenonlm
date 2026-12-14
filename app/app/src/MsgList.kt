@@ -183,6 +183,7 @@ class UserRow(ctx: Context, private val act: RowActions) : LinearLayout(ctx) {
 class AssistRow(ctx: Context, private val act: RowActions) : LinearLayout(ctx) {
     private val think = ThinkView(ctx); private val wait = LinearLayout(ctx); private val dot = Dot(ctx); private val label = text(ctx, "", 14f, Pal.MUTED)
     private val answer = AnswerView(ctx); private val err = text(ctx, "", 16f, Pal.DANGER); private val meta = LinearLayout(ctx)
+    private val note = text(ctx, "Xenon will get things wrong. Check what it says.", 12f, Pal.FAINT).apply { maxLines = 1; ellipsize = TextUtils.TruncateAt.END; setPadding(ctx.px(2f), 0, 0, 0); visibility = GONE }
     private var cur: Msg? = null
     val message: Msg? get() = cur
     fun tick() { answer.invalidateText() }
@@ -195,6 +196,7 @@ class AssistRow(ctx: Context, private val act: RowActions) : LinearLayout(ctx) {
         addView(answer, LayoutParams(MATCH, WRAP))
         err.setPadding(ctx.px(2f), ctx.px(2f), ctx.px(2f), 0); err.visibility = GONE; addView(err, LayoutParams(MATCH, WRAP))
         meta.orientation = HORIZONTAL; meta.gravity = Gravity.CENTER_VERTICAL; addView(meta, LayoutParams(MATCH, WRAP).apply { topMargin = ctx.px(4f) }); meta.minimumHeight = ctx.px(32f)
+        addView(note, LayoutParams(MATCH, WRAP).apply { topMargin = ctx.px(4f) })
         think.onToggle = { o -> cur?.open = o }
     }
     /** one drawing path for static and live rows */
@@ -217,7 +219,7 @@ class AssistRow(ctx: Context, private val act: RowActions) : LinearLayout(ctx) {
         }
         val e = if (live) Live.error else null
         err.visibility = if (e != null) VISIBLE else GONE; if (e != null) err.text = e
-        meta.removeAllViews()
+        meta.removeAllViews(); note.visibility = if (isLast && !live) VISIBLE else GONE
         if (live && e != null) meta.addView(actButton(context, "redo", "Retry") { _, _ -> Live.onRetry?.invoke() })
         else if (!live) {
             if (m.tokens != null) meta.addView(text(context, "${if ((m.tps ?: 0.0) > 0.0) "${fmtTps(m.tps!!)} tok/s · " else ""}${m.tokens} ${if (m.tokens == 1) "token" else "tokens"}${if (m.shown != null) " · translated" else ""}", 13f, Pal.FAINT).apply { setPadding(context.px(2f), 0, 0, 0) }, LayoutParams(WRAP, WRAP).apply { rightMargin = context.px(8f) })

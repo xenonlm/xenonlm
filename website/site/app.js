@@ -457,11 +457,12 @@ function msgEl(m, isLast) {
   }
   return el;
 }
+const DISCLAIM = "Xenon will get things wrong. Check what it says.";
 function fillMeta(meta, m, isLast) {
-  meta.replaceChildren();
+  meta.replaceChildren(); if (meta.nextElementSibling?.classList.contains("disclaim")) meta.nextElementSibling.remove();
   if (m.tokens != null) { const s = document.createElement("span"); s.className = "stat"; s.textContent = `${m.tok_per_sec > 0 ? `${m.tok_per_sec} tok/s · ` : ""}${m.tokens} ${m.tokens === 1 ? "token" : "tokens"}`; meta.append(s); }
   meta.append(actBtn("copy", "Copy", (e) => copy(splitThink(m.content).answer || m.content, e.currentTarget)));
-  if (isLast) meta.append(actBtn("redo", "Regenerate", regenerate));
+  if (isLast) { meta.append(actBtn("redo", "Regenerate", regenerate)); const d = document.createElement("p"); d.className = "disclaim"; d.textContent = DISCLAIM; meta.after(d); }
 }
 function copy(text, btn) { navigator.clipboard.writeText(text).then(() => { btn.innerHTML = icon("check"); btn.classList.add("done"); setTimeout(() => { btn.innerHTML = icon("copy"); btn.classList.remove("done"); }, 1400); }); }
 
@@ -609,7 +610,7 @@ $("composer").onsubmit = async (e) => {
   state.busy = true;
   const tmp = { role: "user", content };                                            // shown right now, saved a moment later
   input.value = ""; input.style.height = "auto"; store(draftKey(), ""); syncSend();
-  state.messages.push(tmp); const userEl = msgEl(tmp, false); userEl.classList.add("enter"); $("messages").querySelectorAll('.act[aria-label="Regenerate"]').forEach((b) => b.remove()); $("messages").append(userEl); $("messages").scrollTop = $("messages").scrollHeight;
+  state.messages.push(tmp); const userEl = msgEl(tmp, false); userEl.classList.add("enter"); $("messages").querySelectorAll('.act[aria-label="Regenerate"], .disclaim').forEach((b) => b.remove()); $("messages").append(userEl); $("messages").scrollTop = $("messages").scrollHeight;
   const prep = async () => {
     if (!state.chatId) {
       const { data, error } = await sb.from("chats").insert({ title: shortTitle(text), model: "xenon-lite" }).select("id,title,status,updated_at,context_tokens").single();
@@ -721,7 +722,7 @@ async function streamInner(regen, prep) {
     if (finalized) return; finalized = true;
     const follow = box.scrollHeight - box.scrollTop - box.clientHeight < 260; finished = true; textEl.classList.remove("caret"); if (!thinkSecs && splitThink(m.content).think) thinkSecs = (performance.now() - t0) / 1000; m.think_secs = thinkSecs || null; renderAssistant(el, m.content, false, m.think_secs, m.search); fillMeta(meta, m, true);
     if (follow) { const down = () => { if (box.scrollHeight - box.scrollTop - box.clientHeight < 600) box.scrollTop = box.scrollHeight; }; down(); requestAnimationFrame(down); setTimeout(down, 420); }
-    const prev = box.querySelectorAll(".msg.assistant"); if (prev.length > 1) { const p = prev[prev.length - 2]; p.querySelector('.act[aria-label="Regenerate"]')?.remove(); }
+    const prev = box.querySelectorAll(".msg.assistant"); if (prev.length > 1) { const p = prev[prev.length - 2]; p.querySelector('.act[aria-label="Regenerate"]')?.remove(); p.querySelector(".disclaim")?.remove(); }
     const c = state.chats.find((x) => x.id === chatId); if (c) { c.updated_at = new Date().toISOString(); state.chats = [c, ...state.chats.filter((x) => x !== c)]; renderChats(); store(ck("chats"), state.chats); }
     cacheMsgs(); saveSpot(); maybeSupport(box, chatId);
     if (window.XenonApp) { try { const inChat = document.visibilityState === "visible" && state.chatId === chatId; const ans = splitThink(m.content).answer || m.content; window.XenonApp.notifyReply(chatId, state.chats.find((x) => x.id === chatId)?.title || "Xenon", ans.replace(/\s+/g, " ").trim().slice(0, 280), inChat); } catch {} }
