@@ -91,17 +91,6 @@ object Dialogs {
         save.setOnClickListener { note = et.text.toString(); ok = true; s.close() }
         s.onClose = { if (ok) done(note) }; s.show(); et.post { et.requestFocus(); (ctx.getSystemService(Context.INPUT_METHOD_SERVICE) as android.view.inputmethod.InputMethodManager).showSoftInput(et, 0) }
     }
-    fun rename(current: String, done: (String) -> Unit) {
-        val ctx = Host.act; val s = Sheet(360, bottom = true)
-        s.title("Rename chat")
-        val et = field(ctx, "Chat name").apply { setText(current); filters = arrayOf(android.text.InputFilter.LengthFilter(80)); setSelectAllOnFocus(true); imeOptions = android.view.inputmethod.EditorInfo.IME_ACTION_DONE }
-        s.add(et)
-        val save = button(ctx, "Save", "primary").apply { setPadding(ctx.px(21f), ctx.px(15f), ctx.px(21f), ctx.px(15f)) }; s.add(save)
-        val go = { val t = et.text.toString().trim().replace(Regex("\\s+"), " ").take(80); if (t.isNotEmpty()) { s.close(); if (t != current) done(t) } }
-        save.setOnClickListener { go() }; et.setOnEditorActionListener { _, _, _ -> go(); true }
-        s.show(); Motion.arrive(et, 60L); Motion.arrive(save, 110L)
-        et.post { et.requestFocus(); (ctx.getSystemService(Context.INPUT_METHOD_SERVICE) as android.view.inputmethod.InputMethodManager).showSoftInput(et, 0) }
-    }
     fun confirm(title: String, info: String, yes: String, done: () -> Unit) {
         val ctx = Host.act; val s = Sheet(360, bottom = true)
         s.title(title); s.add(text(ctx, info, 14.5f, Pal.MUTED, lh = 1.45f))
@@ -111,23 +100,17 @@ object Dialogs {
         no.setOnClickListener { s.close() }; go.setOnClickListener { s.close(); done() }
         s.show(); Motion.arrive(go, 70L); Motion.arrive(no, 110L)
     }
-    fun temperature(current: Double?, done: (Double?) -> Unit) {
-        val ctx = Host.act; val s = Sheet(360, bottom = true)
-        s.title("Temperature")
-        s.add(text(ctx, "Lower is steadier, higher is more varied. Only this chat uses it.", 14.5f, Pal.MUTED, lh = 1.45f))
-        var v = current ?: 0.3
-        val big = text(ctx, Commands.label(v), 34f, Pal.TEXT, weight = 650).apply { gravity = Gravity.CENTER }
-        val tag = text(ctx, if (current == null) "Model default" else "Set for this chat", 12.5f, Pal.FAINT).apply { gravity = Gravity.CENTER }
-        val sl = SliderView(ctx, 0f, 1.5f).apply { set(v.toFloat()) }
-        val ends = LinearLayout(ctx).apply { orientation = LinearLayout.HORIZONTAL }
-        ends.addView(text(ctx, "0", 12.5f, Pal.FAINT), lp(0, WRAP, 1f)); ends.addView(text(ctx, "1.5", 12.5f, Pal.FAINT))
-        sl.onChange = { f -> val r = Math.round(f * 20f) / 20.0; if (r != v) { v = r; big.text = Commands.label(r); tag.text = "Set for this chat" } }
-        s.add(big, 2f); s.add(tag, -14f); s.add(sl, 2f); s.add(ends, -12f)
-        val save = button(ctx, "Save", "primary"); val reset = button(ctx, "Use the model default", "ghost")
-        for (b in listOf(save, reset)) b.setPadding(ctx.px(21f), ctx.px(15f), ctx.px(21f), ctx.px(15f))
-        s.add(save, 6f); s.add(reset, -6f)
-        save.setOnClickListener { s.close(); done(v) }; reset.setOnClickListener { s.close(); done(null) }
-        s.show(); Motion.arrive(big, 60L); Motion.arrive(sl, 110L); Motion.arrive(save, 160L)
+    fun commands(pick: (Cmd) -> Unit) {
+        val ctx = Host.act; val s = Sheet(380, bottom = true); s.title("Commands")
+        s.add(text(ctx, "Type / at the start of a message to use one.", 14.5f, Pal.MUTED, lh = 1.45f))
+        var k = 0
+        for (c in Commands.all) {
+            val row = LinearLayout(ctx).apply { orientation = LinearLayout.VERTICAL; setPadding(ctx.px(14f), ctx.px(11f), ctx.px(14f), ctx.px(11f)); background = box(Pal.S1, 14f, ctx); isClickable = true; pressFx() }
+            row.addView(text(ctx, "/" + c.name, 15f, Pal.TEXT, weight = 600, lh = 1.35f)); row.addView(text(ctx, c.hint, 13.5f, Pal.MUTED, lh = 1.45f), lp(MATCH, WRAP).apply { topMargin = ctx.px(2f) })
+            row.setOnClickListener { s.close(); pick(c) }
+            s.add(row, if (k == 0) 4f else -8f); Motion.arrive(row, 50L + 35L * k++)
+        }
+        s.show()
     }
     fun privacy() {
         val ctx = Host.act; val pg = Page("Privacy policy"); val box = LinearLayout(ctx).apply { orientation = LinearLayout.VERTICAL; setPadding(ctx.px(20f), ctx.px(8f), ctx.px(20f), ctx.px(32f)) }

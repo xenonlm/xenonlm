@@ -72,7 +72,7 @@ class Composer(ctx: Context) : FrameLayout(ctx) {
     private val recBar = LinearLayout(ctx); val wave = WaveView(ctx); private val recTime = text(ctx, "0:00", 14f, Pal.MUTED); private val recLabel = text(ctx, "", 14f, Pal.MUTED); private val recDot = Dot(ctx)
     val recDone: FrameLayout; val recCancel: FrameLayout
     var onSend: () -> Unit = {}; var onMic: () -> Unit = {}; var onTalk: () -> Unit = {}; var onStop: () -> Unit = {}; var onTextChanged: () -> Unit = {}; var onEditCancel: () -> Unit = {}; var onChipRemove: () -> Unit = {}
-    var recording = false; private set; private var generating = false; private var fixedH = 0; private var stroke = 0; private var tintAnim: ValueAnimator? = null; private var sendOn = false; private var micMode = false
+    var recording = false; private set; private var generating = false; private var stroke = 0; private var tintAnim: ValueAnimator? = null; private var sendOn = false; private var micMode = false
     init {
         setPadding(ctx.px(9f), ctx.px(9f), ctx.px(9f), ctx.px(9f)); paintCard(Pal.LINE_HI)
         col.orientation = LinearLayout.VERTICAL; addView(col, LayoutParams(MATCH, WRAP))
@@ -104,7 +104,7 @@ class Composer(ctx: Context) : FrameLayout(ctx) {
         recBar.addView(mid, LinearLayout.LayoutParams(0, ctx.px(36f), 1f).apply { setMargins(ctx.px(10f), 0, ctx.px(10f), 0) })
         recTime.minWidth = ctx.px(34f); recTime.gravity = Gravity.END; recBar.addView(recTime, LinearLayout.LayoutParams(WRAP, WRAP).apply { rightMargin = ctx.px(10f) })
         recDone = tool(ctx, "check", "Done")
-        recBar.addView(recDone, LinearLayout.LayoutParams(ctx.px(36f), ctx.px(36f))); addView(recBar, LayoutParams(MATCH, WRAP, Gravity.TOP))
+        recBar.addView(recDone, LinearLayout.LayoutParams(ctx.px(36f), ctx.px(36f))); addView(recBar, LayoutParams(MATCH, WRAP, Gravity.BOTTOM))
     }
     private fun chipX(tap: () -> Unit): FrameLayout { val c = Host.act; val f = FrameLayout(c); f.addView(Ico(c, "x", 13, 2.4f, Pal.MUTED), LayoutParams(c.px(13f), c.px(13f), Gravity.CENTER)); f.background = box(Pal.S3, 999f, c); f.isClickable = true; f.pressFx(); f.setOnClickListener { tap() }; return f }
     /** the page's colour inside and a 1px border that turns stronger while you type (Change, 120ms) */
@@ -157,9 +157,10 @@ class Composer(ctx: Context) : FrameLayout(ctx) {
     // recording: the box keeps its height, the bar sits at the top (like the page)
     fun showRecording(on: Boolean) {
         recording = on
-        if (on) { fixedH = height; col.visibility = INVISIBLE; recBar.visibility = VISIBLE; Motion.arrive(recBar); setBusy(false); recTime.text = "0:00"; layoutParams.height = fixedH; requestLayout() }
-        else { recBar.visibility = GONE; col.visibility = VISIBLE; layoutParams.height = WRAP; requestLayout(); onTextChanged() }
+        if (on) { tools.visibility = INVISIBLE; input.placeholder("Listening…"); input.isCursorVisible = false; recBar.visibility = VISIBLE; Motion.arrive(recBar); setBusy(false); recTime.text = "0:00" }
+        else { recBar.visibility = GONE; tools.visibility = VISIBLE; input.placeholder("Message"); input.isCursorVisible = true; Motion.fadeIn(tools); onTextChanged() }
     }
     fun setBusy(b: Boolean, label: String = "") { val mid = recBar.findViewWithTag<FrameLayout>("mid"); wave.visibility = if (b) INVISIBLE else VISIBLE; recTime.visibility = if (b) GONE else VISIBLE; mid.findViewWithTag<View>("busy").visibility = if (b) VISIBLE else GONE; recLabel.text = label; recDone.isEnabled = !b; recDone.alpha = if (b) 0.25f else 1f }
+    fun shake() { animate().cancel(); translationX = 0f; val d = context.fdp(7f); ValueAnimator.ofFloat(0f, 1f).apply { duration = 320; addUpdateListener { v -> val f = v.animatedValue as Float; translationX = (Math.sin(f * Math.PI * 6) * d * (1f - f)).toFloat() }; start() } }
     fun setTime(sec: Int) { recTime.text = "${sec / 60}:${(sec % 60).toString().padStart(2, '0')}" }
 }

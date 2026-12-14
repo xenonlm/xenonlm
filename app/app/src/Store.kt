@@ -19,6 +19,7 @@ object Prefs {
     fun set(k: String, v: Long) { sp.edit().putLong(k, v).apply() }
     fun drop(vararg k: String) { val e = sp.edit(); for (x in k) e.remove(x); e.apply() }
     fun has(k: String) = sp.contains(k)
+    fun dropPrefix(p: String) { val ks = sp.all.keys.filter { it.startsWith(p) }; if (ks.isNotEmpty()) drop(*ks.toTypedArray()) }
 }
 
 /** what the phone remembers per account so the app opens instantly: chat list, messages, drafts, where you were */

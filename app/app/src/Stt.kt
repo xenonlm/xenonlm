@@ -107,6 +107,8 @@ class Dictation(private val ctx: Context) {
     val rec = Recorder()
     @Volatile private var live = false; private var worker: Thread? = null
     private val sb = StringBuilder(); @Volatile private var fed = 0; @Volatile private var failed: String? = null
+    private val main = Handler(Looper.getMainLooper()); private var said = ""
+    var onText: ((String) -> Unit)? = null
     val seconds get() = rec.seconds
     val startedAt get() = rec.startedAt
 
@@ -123,7 +125,8 @@ class Dictation(private val ctx: Context) {
                             val end = rec.size
                             if (end - fed >= 3200 || (!live && end > fed)) {
                                 val b = rec.pcm(fed, end); fed = end
-                                if (k.acceptWaveForm(b, b.size)) sb.append(' ').append(JSONObject(k.result).optString("text"))
+                                val part = if (k.acceptWaveForm(b, b.size)) { sb.append(' ').append(JSONObject(k.result).optString("text")); "" } else JSONObject(k.partialResult).optString("partial")
+                                if (live) show(sb.toString() + " " + part)
                             } else if (!live) break else Thread.sleep(40)
                         }
                         sb.append(' ').append(JSONObject(k.finalResult).optString("text"))
@@ -132,6 +135,10 @@ class Dictation(private val ctx: Context) {
             } catch (e: InterruptedException) { } catch (e: Throwable) { failed = e.message ?: "Couldn't turn that into text" }
         }.also { it.isDaemon = true; it.priority = Thread.NORM_PRIORITY - 1; it.start() }
         return true
+    }
+    private fun show(raw: String) {
+        val t = Stt.tidy(raw); if (t == said) return; said = t
+        main.post { if (live) onText?.invoke(t) }
     }
     fun finish(): String {
         rec.stop(); live = false

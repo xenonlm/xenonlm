@@ -8,15 +8,14 @@ import java.math.BigDecimal
 import java.math.MathContext
 import java.util.Locale
 
-class Cmd(val name: String, val icon: String, val hint: String, val takesArg: Boolean)
+class Cmd(val name: String, val hint: String, val takesArg: Boolean)
 
 object Commands {
     val all = listOf(
-        Cmd("rename", "cmd-rename", "Rename this chat", true),
-        Cmd("export", "cmd-export", "Save this chat as a JSONL file", false),
-        Cmd("clear", "cmd-clear", "Remove every message, keep the chat", false),
-        Cmd("temp", "cmd-temp", "Temperature for this chat, 0 to 1.5", true),
-        Cmd("calc", "cmd-calc", "Work out math, like 12*(3+4)", true))
+        Cmd("export", "Save this chat as a JSONL file, one message per line", false),
+        Cmd("clear", "Remove every message in this chat and keep the chat", false),
+        Cmd("calc", "Work out math and put the answer in the box, like /calc 12*(3+4)", true),
+        Cmd("help", "Show what each command does", false))
 
     fun parse(t: String): Pair<Cmd, String>? {
         if (!t.startsWith("/")) return null
@@ -29,14 +28,6 @@ object Commands {
         val body = t.substring(1); val name = body.takeWhile { !it.isWhitespace() }.lowercase(Locale.US)
         return if (name.length < body.length) all.filter { it.name == name } else all.filter { it.name.startsWith(name) }
     }
-
-    private fun key(chat: String?) = "temp:" + (chat ?: "new")
-    fun temp(chat: String?): Double? = Prefs.str(key(chat))?.toDoubleOrNull()?.takeIf { it in 0.0..1.5 }
-    fun setTemp(chat: String?, v: Double?) = Prefs.set(key(chat), v?.let { String.format(Locale.US, "%.2f", it) })
-    fun adopt(chat: String) { val v = temp(null) ?: return; setTemp(chat, v); setTemp(null, null) }
-    fun forget(chat: String) = setTemp(chat, null)
-    fun readTemp(s: String): Double? = s.trim().replace(',', '.').toDoubleOrNull()?.takeIf { it.isFinite() && it in 0.0..1.5 }
-    fun label(v: Double) = String.format(Locale.US, "%.2f", v).trimEnd('0').trimEnd('.').ifEmpty { "0" }
 }
 
 object Calc {
@@ -104,11 +95,8 @@ class CmdPalette(ctx: Context, private val pick: (Cmd) -> Unit) : LinearLayout(c
     init { orientation = VERTICAL; background = box(Pal.S1, 16f, ctx, Pal.LINE_HI); setPadding(ctx.px(6f), ctx.px(6f), ctx.px(6f), ctx.px(6f)); visibility = View.GONE; elevation = ctx.fdp(6f) }
     private fun row(c: Cmd): View {
         val ctx = context
-        val r = LinearLayout(ctx).apply { orientation = HORIZONTAL; gravity = android.view.Gravity.CENTER_VERTICAL; setPadding(ctx.px(12f), ctx.px(9f), ctx.px(12f), ctx.px(9f)); isClickable = true; isFocusable = true; contentDescription = "/" + c.name + ", " + c.hint }
-        r.addView(Ico(ctx, c.icon, 19, 1.8f, Pal.TEXT), LayoutParams(ctx.px(19f), ctx.px(19f)).apply { rightMargin = ctx.px(12f) })
-        val col = LinearLayout(ctx).apply { orientation = VERTICAL }
-        col.addView(text(ctx, "/" + c.name, 15f, Pal.TEXT, weight = 600, lh = 1.35f)); col.addView(text(ctx, c.hint, 12.5f, Pal.MUTED, lh = 1.35f))
-        r.addView(col, LayoutParams(0, WRAP, 1f)); r.pressFx(); r.setOnClickListener { pick(c) }
+        val r = text(ctx, "/" + c.name, 15f, Pal.TEXT, weight = 600, lh = 1.35f).apply { setPadding(ctx.px(12f), ctx.px(11f), ctx.px(12f), ctx.px(11f)); isClickable = true; isFocusable = true; contentDescription = "/" + c.name }
+        r.pressFx(); r.setOnClickListener { pick(c) }
         return r
     }
     fun update(list: List<Cmd>) {
