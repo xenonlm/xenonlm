@@ -67,7 +67,7 @@ object Bars {
     private val stack = ArrayList<Int>()
     private fun mix(base: Int, scrim: Int, sh: Int, a: Float): Int = (((base shr sh) and 255) * (1f - a) + ((scrim shr sh) and 255) * a).toInt()
     private fun over(base: Int, scrim: Int): Int { val a = (scrim ushr 24) / 255f; return Color.rgb(mix(base, scrim, 16, a), mix(base, scrim, 8, a), mix(base, scrim, 0, a)) }
-    private fun paint() { val c = stack.lastOrNull()?.let { over(Pal.BG, it) } ?: Pal.BG; try { val w = Host.act.window; w.statusBarColor = c; w.navigationBarColor = c; if (android.os.Build.VERSION.SDK_INT >= 29) w.isNavigationBarContrastEnforced = false } catch (_: Throwable) {} }
+    private fun paint() { if (android.os.Build.VERSION.SDK_INT >= 30) return; val c = stack.lastOrNull()?.let { over(Pal.BG, it) } ?: Pal.BG; try { val w = Host.act.window; w.statusBarColor = c; w.navigationBarColor = c; if (android.os.Build.VERSION.SDK_INT >= 29) w.isNavigationBarContrastEnforced = false } catch (_: Throwable) {} }
     fun push(scrim: Int) { stack.add(scrim); paint() }
     fun pop(scrim: Int) { stack.remove(scrim); paint() }
 }
@@ -176,16 +176,23 @@ object Toaster {
         root.addView(t, p); cur = t; Motion.arrive(t)
         val h = Runnable { if (cur === t) cur = null; Motion.leave(t) { root.removeView(t) } }
         hide = h; t.postDelayed(h, 2200)
-        // swipe it away: it follows your finger sideways and fades; past a third of its width (or a quick flick) it leaves, otherwise it settles back and its timer restarts
-        var downX = 0f; var dx = 0f; val slop = android.view.ViewConfiguration.get(ctx).scaledTouchSlop; var vt: android.view.VelocityTracker? = null; var drag = false
+        var downX = 0f; var downY = 0f; var dx = 0f; var dy = 0f; val slop = android.view.ViewConfiguration.get(ctx).scaledTouchSlop; var vt: android.view.VelocityTracker? = null; var drag = false
         t.setOnTouchListener { v, e ->
             when (e.actionMasked) {
-                android.view.MotionEvent.ACTION_DOWN -> { downX = e.rawX; dx = 0f; drag = false; v.removeCallbacks(h); v.animate().cancel(); vt?.recycle(); vt = android.view.VelocityTracker.obtain(); vt!!.addMovement(e); true }
-                android.view.MotionEvent.ACTION_MOVE -> { vt?.addMovement(e); dx = e.rawX - downX; if (Math.abs(dx) > slop) { drag = true; v.parent?.requestDisallowInterceptTouchEvent(true) }; if (drag) { v.translationX = dx; v.alpha = (1f - Math.abs(dx) / v.width).coerceIn(0.1f, 1f) }; true }
+                android.view.MotionEvent.ACTION_DOWN -> { downX = e.rawX; downY = e.rawY; dx = 0f; dy = 0f; drag = false; v.removeCallbacks(h); v.animate().cancel(); vt?.recycle(); vt = android.view.VelocityTracker.obtain(); vt!!.addMovement(e); true }
+                android.view.MotionEvent.ACTION_MOVE -> { vt?.addMovement(e); dx = e.rawX - downX; dy = e.rawY - downY
+                    if (!drag && Math.hypot(dx.toDouble(), dy.toDouble()) > slop) { drag = true; v.parent?.requestDisallowInterceptTouchEvent(true) }
+                    if (drag) { val d = Math.hypot(dx.toDouble(), dy.toDouble()).toFloat(); v.translationX = dx; v.translationY = dy; v.rotation = dx / v.width * 6f; v.alpha = (1f - d / (v.width * 0.9f)).coerceIn(0.15f, 1f) }; true }
                 android.view.MotionEvent.ACTION_UP, android.view.MotionEvent.ACTION_CANCEL -> {
-                    vt?.computeCurrentVelocity(1000); val vx = vt?.xVelocity ?: 0f; vt?.recycle(); vt = null
-                    if (drag && (Math.abs(dx) > v.width / 3f || Math.abs(vx) > 1200f)) { val to = (if (dx != 0f && dx < 0 || vx < -1200f) -1 else 1) * (v.width + ctx.dp(40)).toFloat(); v.animate().translationX(to).alpha(0f).setDuration(Motion.CHANGE).setInterpolator(Motion.CURVE).withEndAction { root.removeView(v); if (cur === v) cur = null }.start() }
-                    else { v.animate().translationX(0f).alpha(1f).setDuration(Motion.CHANGE).setInterpolator(Motion.CURVE).start(); v.postDelayed(h, 1800) }
+                    vt?.computeCurrentVelocity(1000); val vx = vt?.xVelocity ?: 0f; val vy = vt?.yVelocity ?: 0f; vt?.recycle(); vt = null
+                    val speed = Math.hypot(vx.toDouble(), vy.toDouble()).toFloat(); val dist = Math.hypot(dx.toDouble(), dy.toDouble()).toFloat(); val fast = speed > ctx.fdp(700f)
+                    if (drag && (fast || dist > Math.min(v.width / 3f, ctx.fdp(110f)))) {
+                        val ux = if (fast) vx / speed else dx / dist; val uy = if (fast) vy / speed else dy / dist
+                        val far = Math.hypot(root.width.toDouble(), root.height.toDouble()).toFloat() * 0.6f
+                        val ms = (far / Math.max(speed, ctx.fdp(1400f)) * 1000f * 1.6f).toLong().coerceIn(160L, 380L)
+                        v.animate().translationX(v.translationX + ux * far).translationY(v.translationY + uy * far).rotation(v.rotation + ux * 18f).alpha(0f).setStartDelay(0L).setDuration(ms)
+                            .setInterpolator(android.view.animation.DecelerateInterpolator(1.2f)).setListener(null).withEndAction { root.removeView(v); if (cur === v) cur = null }.start()
+                    } else { v.animate().translationX(0f).translationY(0f).rotation(0f).alpha(1f).setStartDelay(0L).setDuration(Motion.MOVE).setInterpolator(android.view.animation.OvershootInterpolator(1.6f)).setListener(null).start(); v.postDelayed(h, 1800) }
                     true
                 }
                 else -> false
@@ -211,20 +218,20 @@ class Switch2(ctx: Context) : View(ctx) {
 }
 
 // ------------------------------------------------------------------ a pop-up menu next to a button (the "+" menu, the model menu, a chat's menu)
-class MenuItem(val label: String, val icon: String? = null, val sub: String? = null, val kind: String = "normal" /* normal | danger | switch | check */, val on: Boolean = false, val closeOnTap: Boolean = true, val onTap: (Switch2?) -> Unit)
+class MenuItem(val label: String, val icon: String? = null, val sub: String? = null, val kind: String = "normal" /* normal | danger | switch | check */, val on: Boolean = false, val closeOnTap: Boolean = true, val dim: Boolean = false, val onTap: (Switch2?) -> Unit)
 
 fun menuRow(ctx: Context, it: MenuItem, close: () -> Unit): View {
     val row = LinearLayout(ctx).apply { orientation = LinearLayout.HORIZONTAL; gravity = Gravity.CENTER_VERTICAL; setPadding(ctx.px(14f), ctx.px(12f), ctx.px(14f), ctx.px(12f)); isClickable = true; isFocusable = true }
-    val tint = if (it.kind == "danger") Pal.DANGER else Pal.TEXT
-    if (it.icon != null) row.addView(Ico(ctx, it.icon, 19, 1.8f, if (it.kind == "danger") Pal.DANGER else Pal.MUTED), LinearLayout.LayoutParams(ctx.px(19f), ctx.px(19f)).apply { rightMargin = ctx.px(12f) })
+    val tint = if (it.dim) Pal.FAINT else if (it.kind == "danger") Pal.DANGER else Pal.TEXT
+    if (it.icon != null) row.addView(Ico(ctx, it.icon, 19, 1.8f, if (it.dim) Pal.FAINT else if (it.kind == "danger") Pal.DANGER else Pal.MUTED), LinearLayout.LayoutParams(ctx.px(19f), ctx.px(19f)).apply { rightMargin = ctx.px(12f) })
     val col = LinearLayout(ctx).apply { orientation = LinearLayout.VERTICAL }
     col.addView(text(ctx, it.label, 15f, tint)); if (it.sub != null) col.addView(text(ctx, it.sub, 12.5f, Pal.MUTED))
     row.addView(col, lp(0, WRAP, 1f))
     var sw: Switch2? = null
-    if (it.kind == "switch") { sw = Switch2(ctx); sw.setOn(it.on, now = true); row.addView(sw, LinearLayout.LayoutParams(WRAP, WRAP).apply { leftMargin = ctx.px(12f) }) }
+    if (it.kind == "switch") { sw = Switch2(ctx); sw.setOn(it.on, now = true); if (it.dim) sw.alpha = 0.35f; row.addView(sw, LinearLayout.LayoutParams(WRAP, WRAP).apply { leftMargin = ctx.px(12f) }) }
     if (it.kind == "check") { row.addView(Ico(ctx, "check", 19, 1.8f, if (it.on) Pal.TEXT else Color.TRANSPARENT), LinearLayout.LayoutParams(ctx.px(19f), ctx.px(19f)).apply { leftMargin = ctx.px(12f) }) }
     row.pressFx()
-    row.setOnClickListener { _ -> if (it.kind == "switch") { sw?.setOn(!sw.on); it.onTap(sw) } else { if (it.closeOnTap) close(); it.onTap(null) } }
+    row.setOnClickListener { _ -> if (it.dim) it.onTap(null) else if (it.kind == "switch") { sw?.setOn(!sw.on); it.onTap(sw) } else { if (it.closeOnTap) close(); it.onTap(null) } }
     return row
 }
 
@@ -260,14 +267,14 @@ class Sheet(private val widthDp: Int = 420, private val bottom: Boolean = false)
     private val ctx = Host.act
     private val radius = if (bottom) 24f else 28f
     val card = LinearLayout(ctx).apply { orientation = LinearLayout.VERTICAL; background = box(Pal.BG, radius, ctx, Pal.LINE); setPadding(ctx.px(21f), ctx.px(19f), ctx.px(21f), ctx.px(21f)) }
-    private val layer = FrameLayout(ctx)
+    private val layer = FrameLayout(ctx); private val inner = FrameLayout(ctx)
     private val scrim = View(ctx).apply { setBackgroundColor(Pal.SCRIM) }
     private val scroller = android.widget.ScrollView(ctx).apply { isVerticalScrollBarEnabled = false; overScrollMode = View.OVER_SCROLL_NEVER; isFillViewport = false }
     var onClose: (() -> Unit)? = null
     private var closing = false; private var shown = false
     private val insetsCb: () -> Unit = { pad() }
     private val backCb: () -> Unit = { close() }
-    private fun pad() { layer.setPadding(Insets.left, Insets.top, Insets.right, Insets.bottomOrIme); (scroller.layoutParams as? FrameLayout.LayoutParams)?.let { if (bottom) it.bottomMargin = ctx.px(10f) } }
+    private fun pad() { inner.setPadding(Insets.left, Insets.top, Insets.right, Insets.bottomOrIme); (scroller.layoutParams as? FrameLayout.LayoutParams)?.let { if (bottom) it.bottomMargin = ctx.px(10f) } }
     /** blocks are spaced like the website's grid: a 16 gap between them, plus each block's own margins (mt / mb in dp) */
     fun add(v: View, mt: Float = 0f, mb: Float = 0f, bleed: Float = 0f): View { card.addView(v, lp(MATCH, WRAP).apply { topMargin = ctx.px((if (card.childCount == 0) 0f else 16f) + mt); bottomMargin = ctx.px(mb); if (bleed != 0f) { leftMargin = -ctx.px(bleed); rightMargin = -ctx.px(bleed) } }); return v }
     /** the title row: h2 (19px, bold, -0.2px) and a 40px close button that pokes 8px into the padding */
@@ -283,7 +290,7 @@ class Sheet(private val widthDp: Int = 420, private val bottom: Boolean = false)
         scrim.setOnClickListener { close() }
         scroller.addView(card, FrameLayout.LayoutParams(MATCH, WRAP))
         val w = if (bottom) Math.min(ctx.px(420f), Host.root.width - ctx.px(20f)) else Math.min(ctx.px(widthDp.toFloat()), Host.root.width - ctx.px(38f))
-        layer.addView(scroller, FrameLayout.LayoutParams(w, WRAP, if (bottom) Gravity.BOTTOM or Gravity.CENTER_HORIZONTAL else Gravity.CENTER))
+        inner.addView(scroller, FrameLayout.LayoutParams(w, WRAP, if (bottom) Gravity.BOTTOM or Gravity.CENTER_HORIZONTAL else Gravity.CENTER)); layer.addView(inner, FrameLayout.LayoutParams(MATCH, MATCH))
         pad(); Insets.listeners.add(insetsCb)
         Host.root.addView(layer, FrameLayout.LayoutParams(MATCH, MATCH)); Motion.fadeIn(scrim); Bars.push(Pal.SCRIM)
         if (bottom) { scroller.alpha = 0f; scroller.post { scroller.translationY = scroller.height.toFloat() + ctx.fdp(24f); scroller.alpha = 1f; scroller.animate().translationY(0f).setDuration(Motion.MOVE + 40).setInterpolator(Motion.CURVE).setListener(null).start() } }

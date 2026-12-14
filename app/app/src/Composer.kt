@@ -16,25 +16,53 @@ import android.widget.FrameLayout
 import android.widget.LinearLayout
 import android.widget.TextView
 
-/** the recording waveform: 27 bars, 3 wide, 3 apart, 30 tall at most, mirrored from the centre; they breathe and follow your voice */
 class WaveView(ctx: Context) : View(ctx) {
     private val p = Paint(Paint.ANTI_ALIAS_FLAG).apply { color = Pal.TEXT; alpha = 217 }
-    private val cur = FloatArray(Recorder.BARS) { 0.12f }; var source: (() -> FloatArray)? = null
-    private val frame = object : Choreographer.FrameCallback { override fun doFrame(t: Long) { step(t / 1_000_000.0); if (isAttachedToWindow) Choreographer.getInstance().postFrameCallback(this) } }
-    override fun onAttachedToWindow() { super.onAttachedToWindow(); Choreographer.getInstance().postFrameCallback(frame) }
-    private fun step(now: Double) {
-        val lv = source?.invoke() ?: FloatArray(Recorder.BARS)
-        for (i in cur.indices) {
-            var target = Math.min(1f, Math.pow((lv.getOrElse(i) { 0f }).toDouble(), 1.1).toFloat() * 2.1f)
-            target = Math.max(target, (0.08 + 0.05 * Math.sin(now / 240 + i * 0.7)).toFloat())
-            cur[i] = if (target > cur[i]) cur[i] + (target - cur[i]) * 0.6f else cur[i] * 0.86f + target * 0.14f
+    private val cur = FloatArray(Recorder.BARS) { 0.1f }; private val r = RectF()
+    var source: (() -> FloatArray?)? = null; var loud: (() -> Float)? = null
+    private var running = false; private var last = 0L; private var phase = 0.0; private var hz = 60f; private var late = 0; private var lateStart = 0L
+    private val frame = object : Choreographer.FrameCallback { override fun doFrame(t: Long) { if (!running) return; step(t); Choreographer.getInstance().postFrameCallback(this) } }
+    override fun onVisibilityAggregated(v: Boolean) { super.onVisibilityAggregated(v); if (v) start() else stop() }
+    override fun onDetachedFromWindow() { stop(); super.onDetachedFromWindow() }
+    private fun start() { if (running) return; running = true; last = 0L; late = 0; hz = Rate.claim(this); Choreographer.getInstance().postFrameCallback(frame) }
+    private fun stop() { if (!running) return; running = false; Choreographer.getInstance().removeFrameCallback(frame); Rate.release(this) }
+    private fun step(t: Long) {
+        val dt = if (last == 0L) 1f / hz else ((t - last) / 1e9f).coerceIn(0.001f, 0.1f)
+        if (last != 0L && hz > 90f) { if (dt > 1.6f / hz) { if (late == 0) lateStart = t; late++ }; if (late > 0 && t - lateStart > 2_000_000_000L) late = 0; if (late >= 8) { hz = Rate.drop(this); late = 0 } }
+        last = t; phase += dt
+        val rise = 1f - Math.exp(-dt / 0.055).toFloat(); val fall = 1f - Math.exp(-dt / 0.16).toFloat()
+        val lv = source?.invoke(); val l = loud?.invoke() ?: -1f; val n = cur.size; val mid = (n - 1) / 2f
+        for (i in 0 until n) {
+            val base = (0.08 + 0.04 * Math.sin(phase * 4.2 + i * 0.7)).toFloat()
+            var target = if (l >= 0f) { val shape = 1f - 0.55f * Math.abs(i - mid) / mid; l * shape * (0.62f + 0.38f * Math.sin(phase * 9.0 + i * 0.55).toFloat()) * 1.25f }
+                else if (lv != null && i < lv.size) Math.min(1f, Math.pow(lv[i].toDouble(), 1.1).toFloat() * 2.1f) else 0f
+            if (target < base) target = base; if (target > 1f) target = 1f
+            cur[i] += (target - cur[i]) * (if (target > cur[i]) rise else fall)
         }
         invalidate()
     }
     override fun onDraw(c: Canvas) {
-        val n = cur.size; val bw = context.fdp(3f); val gap = context.fdp(3f); val total = n * bw + (n - 1) * gap; val x0 = (width - total) / 2f; val full = context.fdp(30f)
-        for (i in 0 until n) { val bh = Math.max(bw, full * cur[i].coerceAtMost(1f)); val x = x0 + i * (bw + gap); c.drawRoundRect(RectF(x, (height - bh) / 2, x + bw, (height + bh) / 2), bw / 2, bw / 2, p) }
+        val n = cur.size; val bw = context.fdp(3f); val gap = context.fdp(3f); val total = n * bw + (n - 1) * gap; val x0 = (width - total) / 2f; val full = context.fdp(30f); val rr = bw / 2
+        for (i in 0 until n) { val bh = Math.max(bw, full * cur[i]); val x = x0 + i * (bw + gap); r.set(x, (height - bh) / 2, x + bw, (height + bh) / 2); c.drawRoundRect(r, rr, rr, p) }
     }
+}
+
+object Rate {
+    private var owner: View? = null
+    private fun win(v: View): android.view.Window? = (v.context as? android.app.Activity)?.window
+    private fun capped(): Boolean = Prefs.str("fps60") == android.os.Build.MANUFACTURER + "/" + android.os.Build.MODEL
+    private fun pick(v: View, max: Float): android.view.Display.Mode? {
+        val d = v.display ?: return null; val m = d.mode
+        return d.supportedModes.filter { it.physicalWidth == m.physicalWidth && it.physicalHeight == m.physicalHeight && it.refreshRate <= max + 1f }.maxByOrNull { it.refreshRate }
+    }
+    private fun apply(v: View, max: Float): Float {
+        val w = win(v) ?: return 60f; val mode = pick(v, max) ?: return 60f
+        val a = w.attributes; if (a.preferredDisplayModeId != mode.modeId) { a.preferredDisplayModeId = mode.modeId; w.attributes = a }
+        return mode.refreshRate
+    }
+    fun claim(v: View): Float { owner = v; return try { apply(v, if (capped()) 60f else 240f) } catch (_: Throwable) { 60f } }
+    fun drop(v: View): Float { Prefs.set("fps60", android.os.Build.MANUFACTURER + "/" + android.os.Build.MODEL); return try { apply(v, 60f) } catch (_: Throwable) { 60f } }
+    fun release(v: View) { if (owner !== v) return; owner = null; try { val w = win(v) ?: return; val a = w.attributes; if (a.preferredDisplayModeId != 0) { a.preferredDisplayModeId = 0; w.attributes = a } } catch (_: Throwable) {} }
 }
 
 /** the message box: text, attachment chip, "editing" strip, tools row (+, send/mic/stop) and the recording bar. The model picker lives in the top bar. */
@@ -67,7 +95,7 @@ class Composer(ctx: Context) : FrameLayout(ctx) {
         // every button in the box is the same tool: a 36 S1 circle, a 20 icon in the text colour, 2.0 strokes
         plus = tool(ctx, "plus", "Add"); plusIco = plus.tag as Ico; tools.addView(plus, LinearLayout.LayoutParams(ctx.px(36f), ctx.px(36f)))
         tools.addView(View(ctx), LinearLayout.LayoutParams(0, 1, 1f))
-        talk = tool(ctx, "wave", "Live talk"); talk.setOnClickListener { onTalk() }; tools.addView(talk, LinearLayout.LayoutParams(ctx.px(36f), ctx.px(36f)).apply { rightMargin = ctx.px(8f) })
+        talk = roundIcon(ctx, "wave", 36, 20, Pal.FAINT, Color.TRANSPARENT, Pal.S1, TOOL_STROKE).apply { contentDescription = "Live talk, not available yet" }; talk.setOnClickListener { onTalk() }; tools.addView(talk, LinearLayout.LayoutParams(ctx.px(36f), ctx.px(36f)).apply { rightMargin = ctx.px(8f) })
         send = FrameLayout(ctx); sendIco = Ico(ctx, "up", 20, TOOL_STROKE, Pal.TEXT); send.addView(sendIco, LayoutParams(WRAP, WRAP, Gravity.CENTER)); send.background = box(Pal.S1, 999f, ctx); send.isClickable = true; send.pressFx(); send.alpha = 0.18f
         send.setOnClickListener { if (generating) onStop() else if (micMode) onMic() else onSend() }; tools.addView(send, LinearLayout.LayoutParams(ctx.px(36f), ctx.px(36f)))
         // recording bar: 40 tall (36 + 2 padding), 10 between items

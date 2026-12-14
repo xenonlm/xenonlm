@@ -75,7 +75,7 @@ object Avatars {
     }
 }
 
-interface SideActions { fun open(id: String); fun newChat(); fun profile(); fun settings(); fun renamed(c: Chat, t: String); fun deleted(c: Chat); fun scheduled() }
+interface SideActions { fun open(id: String); fun newChat(); fun profile(); fun settings(); fun renamed(c: Chat, t: String); fun deleted(c: Chat) }
 
 /** the three dots of a chat row, drawn at the page's size: an 18 x 4 strip, dots 1.7 across, 6 apart */
 class MoreDots(ctx: Context) : View(ctx) {
@@ -88,7 +88,6 @@ class Sidebar(ctx: Context, private val act: SideActions) : LinearLayout(ctx) {
     private val list = ListView(ctx); private val adapter = Adapter(); val avatar = AvatarView(ctx); private val meName = text(ctx, "You", 15f, Pal.TEXT, weight = 500); val dot = View(ctx)
     private var rows: List<Any> = emptyList(); private var renaming: String? = null
     private var reveal = -1; private var expanded = false; private var search: EditText? = null; private var query = ""; private var inside: Set<String> = emptySet(); private var finding: Runnable? = null; private var stop: Runnable? = null
-    private val schedRow = LinearLayout(ctx); private val schedN = text(ctx, "", 12.5f, Pal.MUTED, weight = 650)
     private class Skel; private class Empty(val t: String = "No chats yet."); private class More(val open: Boolean, val extra: Int)
     init {
         orientation = VERTICAL; background = object : android.graphics.drawable.Drawable() { private val p = Paint(); override fun draw(c: Canvas) { val b = bounds; p.color = Pal.RAISE; c.drawRect(b, p); p.color = Pal.LINE; c.drawRect((b.right - ctx.px(1f)).toFloat(), b.top.toFloat(), b.right.toFloat(), b.bottom.toFloat(), p) }; override fun setAlpha(a: Int) {}; override fun setColorFilter(f: android.graphics.ColorFilter?) {}; @Suppress("OVERRIDE_DEPRECATION") override fun getOpacity() = android.graphics.PixelFormat.TRANSLUCENT }; elevation = 0f
@@ -107,11 +106,6 @@ class Sidebar(ctx: Context, private val act: SideActions) : LinearLayout(ctx) {
             override fun afterTextChanged(s: android.text.Editable?) { clear.visibility = if (s.isNullOrEmpty()) GONE else VISIBLE; find(s?.toString() ?: "") }
         })
         search = q; addView(sb, lp(MATCH, WRAP))
-        schedRow.apply { orientation = HORIZONTAL; gravity = Gravity.CENTER_VERTICAL; setPadding(ctx.px(14f), 0, ctx.px(12f), 0); minimumHeight = ctx.px(44f); isClickable = true; isFocusable = true; pressFx(); setOnClickListener { act.scheduled() } }
-        schedRow.addView(Ico(ctx, "calendar", 18, 1.8f, Pal.TEXT), LayoutParams(ctx.px(18f), ctx.px(18f)).apply { rightMargin = ctx.px(12f) })
-        schedRow.addView(text(ctx, "Send later", 15f, Pal.TEXT, weight = 500), LayoutParams(0, WRAP, 1f))
-        schedN.apply { gravity = Gravity.CENTER; minWidth = ctx.px(22f); setPadding(ctx.px(7f), ctx.px(1f), ctx.px(7f), ctx.px(2f)); background = box(Pal.S2, 999f, ctx) }; schedRow.addView(schedN, LayoutParams(WRAP, WRAP))
-        addView(schedRow, lp(MATCH, WRAP))
         list.divider = null; list.dividerHeight = 0; list.overScrollMode = View.OVER_SCROLL_NEVER; list.isVerticalScrollBarEnabled = false; list.setSelector(android.R.color.transparent); list.adapter = adapter; list.setPadding(0, 0, 0, 0); list.isVerticalFadingEdgeEnabled = true; list.setFadingEdgeLength(ctx.px(28f))
         addView(list, lp(MATCH, 0, 1f).apply { topMargin = ctx.px(16f) })
         val sep = View(ctx).apply { setBackgroundColor(Pal.LINE) }; addView(sep, lp(MATCH, ctx.px(1f)).apply { topMargin = ctx.px(6f) })
@@ -139,10 +133,6 @@ class Sidebar(ctx: Context, private val act: SideActions) : LinearLayout(ctx) {
         finding = Runnable { stop = Bg.run({ Cache.mentions(ids, asked) + (try { Api.searchChats(asked) } catch (_: Throwable) { emptySet() }) }) { r -> if (asked == query) { inside = r.getOrDefault(emptySet()); render() } } }; postDelayed(finding, 250)
     }
     fun render() {
-        val n = Schedule.all().size; val had = schedN.visibility == VISIBLE
-        schedN.visibility = if (n > 0) VISIBLE else GONE; if (schedN.text.toString() != n.toString()) { schedN.text = n.toString(); if (had && n > 0 && isShown) Motion.pop(schedN) }
-        if (n > 0 && !had && isShown) Motion.pop(schedN)
-        schedRow.contentDescription = if (n > 0) "Send later: $n waiting" else "Send later: nothing waiting. Write a new one"
         val out = ArrayList<Any>()
         val shown = if (query.isEmpty()) App.chats else App.chats.filter { it.title.lowercase().contains(query) || it.id in inside }
         if (App.chats.isEmpty()) { if (App.chatsLoaded) out.add(Empty()) else repeat(5) { out.add(Skel()) } }

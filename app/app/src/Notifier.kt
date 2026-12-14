@@ -13,7 +13,6 @@ import android.os.Build
 object Notifier {
     const val CH_REPLY = "reply"
     const val CH_PROGRESS = "progress"
-    const val CH_DUE = "scheduled"
     const val EXTRA_CHAT = "chat"
 
     fun ensureChannels(ctx: Context) {
@@ -23,9 +22,7 @@ object Notifier {
         reply.description = "When Xenon finishes a reply while you are away from that chat"
         val progress = NotificationChannel(CH_PROGRESS, "Xenon is replying", NotificationManager.IMPORTANCE_LOW)
         progress.description = "Shown while a reply is being written and the app is in the background"
-        val due = NotificationChannel(CH_DUE, "Scheduled messages", NotificationManager.IMPORTANCE_HIGH)
-        due.description = "When a message you scheduled is ready to send and the app is closed"
-        nm.createNotificationChannel(due)
+        try { nm.deleteNotificationChannel("scheduled") } catch (_: Throwable) {}
         nm.createNotificationChannel(reply)
         nm.createNotificationChannel(progress)
     }
@@ -69,17 +66,6 @@ object Notifier {
         smallIcon(ctx)?.let { b.setSmallIcon(it) }
         nm.notify(chat.hashCode(), b.build())
     }
-
-    /** a scheduled message is due while the app is closed: opening the app sends it (the text itself is never shown here) */
-    fun scheduledDue(ctx: Context) {
-        ensureChannels(ctx)
-        val nm = ctx.getSystemService(Context.NOTIFICATION_SERVICE) as NotificationManager
-        val b = Notification.Builder(ctx, CH_DUE).setContentTitle("Scheduled message").setContentText("Open Xenon to send it").setCategory(Notification.CATEGORY_REMINDER)
-            .setVisibility(Notification.VISIBILITY_PRIVATE).setAutoCancel(true).setContentIntent(openApp(ctx, null, 2))
-        smallIcon(ctx)?.let { b.setSmallIcon(it) }
-        nm.notify(2, b.build())
-    }
-    fun clearDue(ctx: Context) { (ctx.getSystemService(Context.NOTIFICATION_SERVICE) as NotificationManager).cancel(2) }
 
     /** the quiet notification that keeps the app alive while it writes in the background */
     fun progress(ctx: Context): Notification {

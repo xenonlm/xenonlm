@@ -17,6 +17,8 @@ object Prefs {
     fun set(k: String, v: Boolean) { sp.edit().putBoolean(k, v).apply() }
     fun set(k: String, v: String?) { sp.edit().putString(k, v).apply() }
     fun set(k: String, v: Long) { sp.edit().putLong(k, v).apply() }
+    fun drop(vararg k: String) { val e = sp.edit(); for (x in k) e.remove(x); e.apply() }
+    fun has(k: String) = sp.contains(k)
 }
 
 /** what the phone remembers per account so the app opens instantly: chat list, messages, drafts, where you were */
@@ -59,7 +61,7 @@ object App {
     var editing: Msg? = null; var editPrefix = ""
     var models: JSONObject? = null
     fun chat(id: String?) = chats.firstOrNull { it.id == id }
-    fun webOn() = Prefs.bool("web")
+    fun webOn() = false
     var webAvail = Prefs.bool("webAvail", true)
     var spaceBase: String? = null      // the Space of the model picked in the composer (null = the default Space)
     fun touch() { Prefs.set("active", System.currentTimeMillis()) }

@@ -164,12 +164,12 @@ class PhoneEar(private val ctx: android.content.Context, private val onFail: () 
         private var deviceBad = false; private var allBad = false
         fun usable(ctx: android.content.Context): Boolean = !allBad && (android.speech.SpeechRecognizer.isRecognitionAvailable(ctx) || (!deviceBad && android.os.Build.VERSION.SDK_INT >= 31 && android.speech.SpeechRecognizer.isOnDeviceRecognitionAvailable(ctx)))
     }
-    @Volatile var levels = FloatArray(Recorder.BARS)
+    @Volatile var loud = 0f
     var startedAt = 0L; val seconds get() = ((System.currentTimeMillis() - startedAt) / 1000).toInt()
     private var sr: android.speech.SpeechRecognizer? = null; private var onDevice = false
     private val said = StringBuilder(); private var partial = ""; private var heard = false; private var live = false; private var misses = 0; private var listening = false
     private var finishing: ((String) -> Unit)? = null
-    private val h = android.os.Handler(android.os.Looper.getMainLooper()); private val shown = FloatArray(Recorder.BARS); private var phase = 0f
+    private val h = android.os.Handler(android.os.Looper.getMainLooper());
     private val timeout = Runnable { deliver() }
 
     fun start(): Boolean { startedAt = System.currentTimeMillis(); live = true; return open(!deviceBad) || open(false) }
@@ -194,11 +194,7 @@ class PhoneEar(private val ctx: android.content.Context, private val onFail: () 
     private val listener = object : android.speech.RecognitionListener {
         override fun onReadyForSpeech(p: android.os.Bundle?) {}
         override fun onBeginningOfSpeech() { heard = true }
-        override fun onRmsChanged(db: Float) {
-            val v = ((db + 2f) / 12f).coerceIn(0f, 1f); phase += 0.37f; val mid = (Recorder.BARS - 1) / 2f
-            for (i in shown.indices) { val shape = 1f - 0.55f * Math.abs(i - mid) / mid; val wob = 0.75f + 0.25f * Math.sin((phase + i * 0.9f).toDouble()).toFloat(); val t = v * shape * wob; shown[i] += (t - shown[i]) * (if (t > shown[i]) 0.6f else 0.2f) }
-            levels = shown.copyOf()
-        }
+        override fun onRmsChanged(db: Float) { loud = ((db + 2f) / 12f).coerceIn(0f, 1f) }
         override fun onBufferReceived(b: ByteArray?) {}
         override fun onEndOfSpeech() {}
         override fun onPartialResults(b: android.os.Bundle?) { val t = best(b); if (t.isNotEmpty()) { partial = t; heard = true } }

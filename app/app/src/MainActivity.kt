@@ -77,9 +77,16 @@ class MainActivity : Activity(), Platform {
     private fun dp(v: Int) = (v * resources.displayMetrics.density + 0.5f).toInt()
 
     // ------------------------------------------------------------------ the app
+    private fun dropSchedule() {
+        if (!Prefs.has("sched") && !Prefs.has("schedN")) return
+        try { val i = android.content.Intent().setComponent(android.content.ComponentName(this, "com.xenonlm.app.ScheduleReceiver"))
+            android.app.PendingIntent.getBroadcast(this, 7, i, android.app.PendingIntent.FLAG_IMMUTABLE or android.app.PendingIntent.FLAG_NO_CREATE)?.let { (getSystemService(ALARM_SERVICE) as android.app.AlarmManager).cancel(it); it.cancel() } } catch (_: Throwable) {}
+        try { (getSystemService(NOTIFICATION_SERVICE) as android.app.NotificationManager).cancel(2) } catch (_: Throwable) {}
+        Prefs.drop("sched", "schedN")
+    }
     private fun setup() {
         edgeToEdgeWindow(); Notifier.ensureChannels(this)
-        Prefs.init(this); Cache.init(this); Feedback.init(this); Schedule.init(); Schedule.arm(this); Session.init(this)
+        Prefs.init(this); Cache.init(this); Feedback.init(this); dropSchedule(); Session.init(this)
         Back.clear(); Insets.listeners.clear(); Settings.listener = null           // a rebuilt activity starts clean
         root = FrameLayout(this); root.setBackgroundColor(Pal.BG)
         holder = FrameLayout(this); root.addView(holder, FrameLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.MATCH_PARENT))
