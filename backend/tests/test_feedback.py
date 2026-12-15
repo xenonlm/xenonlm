@@ -44,3 +44,7 @@ ok(g["feedback_retract"]("mallory", json.dumps([n2])).startswith("ERR"), "no val
 ok(g["feedback_delete"]("k", n2) == "OK" and n2 not in store, "owner delete works")
 ok(all(c[2] is not None for c in calls), "every storage DELETE carries a JSON body")
 ok(g["feedback_delete"]("wrong", n2).startswith("ERR"), "wrong key refused")
+old = f"{int((time.time() - 91 * 86400) * 1000):013d}-aaaaaa.json"; fresh = f"{int((time.time() - 89 * 86400) * 1000):013d}-bbbbbb.json"
+store[old] = b"{}"; store[fresh] = b"{}"
+ok(g["_fb_prune"]() == 1 and old not in store and fresh in store, "ratings older than 90 days are deleted, newer ones kept")
+ok(g["_fb_prune"]() == 0 and fresh in store, "a second prune with nothing old changes nothing")

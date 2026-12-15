@@ -758,7 +758,6 @@ def _fb_prune_loop():
             if n: print("feedback pruned:", n, flush=True)
         except Exception as e: print("feedback prune error:", repr(e)[:160], flush=True)
         time.sleep(6 * 3600)
-threading.Thread(target=_fb_prune_loop, daemon=True).start()
 @app.api(name="feedback", concurrency_limit=4, time_limit=30)
 def feedback(access_token: str, payload: str) -> str:
     """one rating -> 'OK' or 'ERR message'. The payload is checked field by field and rebuilt, never stored as sent."""
@@ -943,6 +942,7 @@ async def vendor(name: str):
         return Response("Not found", status_code=404)
     return Response(open(os.path.join(_WEB, "vendor", name), "rb").read(), media_type="application/javascript", headers={"Cache-Control": "public, max-age=31536000, immutable"})
 
+threading.Thread(target=_fb_prune_loop, daemon=True).start()
 demo = app
 if __name__ == "__main__":
     demo.launch(ssr_mode=False)
