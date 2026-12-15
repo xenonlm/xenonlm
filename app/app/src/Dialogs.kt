@@ -82,7 +82,7 @@ object Dialogs {
     fun dislike(done: (String) -> Unit) {
         val ctx = Host.act; val s = Sheet(360, bottom = true); var ok = false; var note = ""
         s.title("What went wrong?")
-        s.add(text(ctx, "Rating sends this whole chat, up to this reply, privately to the developer so the problem can be fixed. Once sent, it may not be deleted.", 14f, Pal.MUTED, lh = 1.45f))
+        s.add(text(ctx, "Rating sends this whole chat, up to this reply, privately to the developer so the problem can be fixed. To take it back, tap the same thumb again or delete the chat; otherwise it is deleted automatically after 90 days.", 14f, Pal.MUTED, lh = 1.45f))
         val et = field(ctx, "Wrong answer, off topic, too long…", multiline = true); et.filters = arrayOf(android.text.InputFilter.LengthFilter(1000)); et.minHeight = ctx.px(104f); et.gravity = Gravity.TOP; s.add(et)
         val save = button(ctx, "Save", "primary"); val no = button(ctx, "Cancel", "ghost")
         for (b in listOf(save, no)) b.setPadding(ctx.px(21f), ctx.px(15f), ctx.px(21f), ctx.px(15f))

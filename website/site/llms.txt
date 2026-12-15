@@ -28,7 +28,7 @@ XenonLM lives at xenonlm.com. It is not connected to other products or websites 
 - Android only:
   - Hold a chat to select several and delete them at once.
   - Slash commands: /export saves a chat as a JSONL file, /clear removes every message in a chat, /help lists the commands.
-  - Rating a reply sends that chat, up to that reply, privately to the developer so problems can be fixed. Once sent, it may not be deleted.
+  - Rating a reply sends that chat, up to that reply, privately to the developer so problems can be fixed. To take it back, tap the same thumb again or delete the chat; otherwise it is deleted automatically after 90 days.
 
 ## Languages
 
@@ -94,7 +94,7 @@ Deleted chats are gone for good, with every message in them.
 ### Report a bad reply (Android)
 1. Tap the thumbs-down icon under Xenon's reply.
 2. Optionally write what went wrong, then tap "Save".
-Rating sends the whole chat, up to that reply, privately to the developer. Once sent, it may not be deleted. Thumbs-up sends a good rating the same way. The web app has no rating buttons.
+Rating sends the whole chat, up to that reply, privately to the developer. To take it back, tap the same thumb again or delete the chat; otherwise it is deleted automatically after 90 days. Thumbs-up sends a good rating the same way. The web app has no rating buttons.
 
 ### Update the app
 - Android: a dot on your profile picture means a new version is ready. Open Settings and look under "App", then tap "Update". Android may ask you to allow the install. The app also checks for updates by itself once each time it opens.
