@@ -35,8 +35,16 @@ object Api {
     fun exportMessages(chatId: String): JSONArray = JSONArray(rest("GET", "messages?select=role,content,created_at&chat_id=eq.${enc(chatId)}&order=id.asc&limit=5000").body)
     fun reopenChat(chatId: String) { rest("PATCH", "chats?id=eq.${enc(chatId)}", jsonOf("status" to "active", "context_tokens" to 0)) }
     fun deleteAfter(chatId: String, id: Long) { rest("DELETE", "messages?chat_id=eq.${enc(chatId)}&id=gt.$id") }
+    private fun user(method: String, body: JSONObject? = null): JSONObject {
+        val h = mapOf("apikey" to Cfg.KEY, "Authorization" to "Bearer ${Session.token()}", "Content-Type" to "application/json")
+        val r = Http.call(method, "${Cfg.SUPA}/auth/v1/user", h, body?.toString()?.toByteArray())
+        if (r.code !in 200..299) throw HttpErr(r.code, "request failed", r.body)
+        return JSONObject(r.body)
+    }
+    fun ageMin(): Int { val m = user("GET").optJSONObject("user_metadata") ?: return 0; return if (m.optBoolean("age_confirmed", false)) m.optInt("age_min", 0) else 0 }
+    fun confirmAge(min: Int) { user("PUT", jsonOf("data" to AgeGate.meta(min))) }
     fun profile(): Pair<String, String?> {
-        val uid = Session.userId ?: return "You" to null
+        val uid = Session.userId ?: return L("You") to null
         val a = JSONArray(rest("GET", "profiles?select=display_name,avatar_path&id=eq.${enc(uid)}").body)
         return if (a.length() == 0) "You" to null else a.getJSONObject(0).let { it.optString("display_name", "You") to it.str("avatar_path") }
     }

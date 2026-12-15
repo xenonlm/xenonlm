@@ -27,15 +27,15 @@ object Play {
                 val cv = android.content.ContentValues().apply { put(android.provider.MediaStore.Downloads.DISPLAY_NAME, name); put(android.provider.MediaStore.Downloads.MIME_TYPE, "text/html") }
                 val uri = ctx.contentResolver.insert(android.provider.MediaStore.Downloads.EXTERNAL_CONTENT_URI, cv) ?: throw IllegalStateException("no uri")
                 ctx.contentResolver.openOutputStream(uri)?.use { it.write(code.toByteArray()) }
-                Toaster.show("Saved to Downloads: $name")
-            } else { (ctx.getSystemService(Context.CLIPBOARD_SERVICE) as android.content.ClipboardManager).setPrimaryClip(android.content.ClipData.newPlainText("code", code)); Toaster.show("Copied. Paste it into $name") }
-        } catch (e: Exception) { Toaster.show("Couldn't save the file") }
+                Toaster.show(Remote.f("Saved to Downloads: {name}", "name" to name))
+            } else { (ctx.getSystemService(Context.CLIPBOARD_SERVICE) as android.content.ClipboardManager).setPrimaryClip(android.content.ClipData.newPlainText("code", code)); Toaster.show(Remote.f("Copied. Paste it into {name}", "name" to name)) }
+        } catch (e: Exception) { Toaster.show(L("Couldn't save the file")) }
     }
     /** the preview: a full page under a top bar (back, the page's <title>, save). JavaScript on (games need it), but no file or content access,
      *  no bridge to the app, no navigation away. Back closes it and frees the WebView. */
     fun open(ctx: Context, code: String) {
-        val title = TITLE.find(code)?.groupValues?.get(1)?.trim()?.takeIf { it.isNotEmpty() } ?: "Preview"
-        val pg = Page(title, scroll = false); pg.action("download", "Save to Downloads") { save(ctx, code) }
+        val title = TITLE.find(code)?.groupValues?.get(1)?.trim()?.takeIf { it.isNotEmpty() } ?: L("Preview")
+        val pg = Page(title, scroll = false); pg.action("download", L("Save to Downloads")) { save(ctx, code) }
         val web = WebView(ctx)
         web.settings.apply {
             javaScriptEnabled = true; allowFileAccess = false; allowContentAccess = false; domStorageEnabled = false; databaseEnabled = false

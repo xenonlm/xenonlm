@@ -62,7 +62,10 @@
       <form id="auth-form" autocomplete="on">
         <input id="auth-email" type="email" required autocomplete="email" placeholder="Email" aria-label="Email">
         <div class="pw"><input id="auth-pass" type="password" required minlength="6" autocomplete="current-password" placeholder="Password" aria-label="Password"><button type="button" class="eye" data-eye="auth-pass" aria-label="Show password"><svg><use href="#i-eye"/></svg></button></div>
+        <button type="button" class="forgot" id="auth-forgot" hidden>Forgot password?</button>
+        <label class="tick" id="auth-adult" hidden><input type="checkbox" id="auth-adult-box"><span class="tick-box"><svg><use href="#i-check"/></svg></span><span id="auth-adult-text">I'm 18 or older</span></label>
         <p class="error" id="auth-error" role="alert"></p>
+        <p class="note" id="auth-note" role="status"></p>
         <button class="btn primary wide" id="auth-submit" type="submit">Sign in</button>
         <div class="auth-links"><button type="button" class="text-btn" id="auth-toggle">Create an account</button><a class="text-btn center-link" href="/#privacy" target="_blank" rel="noopener">Privacy policy</a></div>
       </form>
@@ -103,6 +106,11 @@
       <section id="messages" class="messages" aria-live="polite"></section>
 
       <div class="dock">
+        <div id="notice" class="notice" hidden>
+          <span id="notice-text"></span>
+          <a class="btn small" id="notice-open" target="_blank" rel="noopener noreferrer" hidden>Open</a>
+          <button type="button" class="icon-btn" id="notice-close" aria-label="Dismiss"><svg class="ico"><use href="#i-x"/></svg></button>
+        </div>
         <div id="full-banner" class="full-banner" hidden>
           <span>This chat is full.</span>
           <button class="btn primary small" id="full-new">New chat</button>
@@ -201,6 +209,33 @@
       <div class="row">
         <button class="btn ghost grow" id="pw-no" type="button">Cancel</button>
         <button class="btn primary grow" id="pw-yes" type="submit">Confirm</button>
+      </div>
+    </form>
+  </dialog>
+
+  <dialog id="reset-dlg" class="sheet small" aria-labelledby="reset-title">
+    <form class="sheet-body" id="reset-form" autocomplete="on">
+      <h2 id="reset-title">Set a new password</h2>
+      <p class="muted">Use at least 6 characters.</p>
+      <div class="pw"><input id="reset-pass" type="password" maxlength="72" autocomplete="new-password" placeholder="New password" aria-label="New password"><button type="button" class="eye" data-eye="reset-pass" aria-label="Show password"><svg><use href="#i-eye"/></svg></button></div>
+      <div class="pw"><input id="reset-again" type="password" maxlength="72" autocomplete="new-password" placeholder="Repeat password" aria-label="Repeat password"><button type="button" class="eye" data-eye="reset-again" aria-label="Show password"><svg><use href="#i-eye"/></svg></button></div>
+      <p class="error" id="reset-error" role="alert"></p>
+      <div class="row">
+        <button class="btn ghost grow" id="reset-no" type="button">Not now</button>
+        <button class="btn primary grow" id="reset-yes" type="submit">Save</button>
+      </div>
+    </form>
+  </dialog>
+
+  <dialog id="age-dlg" class="sheet small" aria-labelledby="age-title">
+    <form class="sheet-body" id="age-form">
+      <h2 id="age-title">Confirm your age</h2>
+      <p class="muted" id="age-text"></p>
+      <label class="tick"><input type="checkbox" id="age-box"><span class="tick-box"><svg><use href="#i-check"/></svg></span><span id="age-label"></span></label>
+      <p class="error" id="age-error" role="alert"></p>
+      <div class="row">
+        <button class="btn ghost grow" id="age-out" type="button">Sign out</button>
+        <button class="btn primary grow" id="age-yes" type="submit" disabled>Continue</button>
       </div>
     </form>
   </dialog>

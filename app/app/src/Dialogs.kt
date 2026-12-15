@@ -26,12 +26,12 @@ import android.widget.TextView
 import org.json.JSONObject
 
 /** a password box with the show/hide eye: the input leaves 50px on the right, the 36px eye sits 6px from the edge */
-fun passwordRow(ctx: Context, hint: String = "Password"): Pair<FrameLayout, CssEdit> {
-    val f = field(ctx, hint, password = true); f.setPadding(ctx.px(17f), ctx.px(14f), ctx.px(51f), ctx.px(14f))
+fun passwordRow(ctx: Context, hint: String = L("Password")): Pair<FrameLayout, CssEdit> {
+    val f = field(ctx, hint, password = true); f.typeface = Fonts.ui(400); f.setPadding(ctx.px(17f), ctx.px(14f), ctx.px(51f), ctx.px(14f))
     val row = FrameLayout(ctx); row.addView(f, FrameLayout.LayoutParams(MATCH, WRAP))
     val eye = roundIcon(ctx, "eye", 36, 19, Pal.MUTED, Color.TRANSPARENT); var show = false
     eye.setOnClickListener { show = !show; (eye.tag as Ico).setIcon(if (show) "eye-off" else "eye"); (eye.tag as Ico).tint = if (show) Pal.TEXT else Pal.MUTED; val sel = f.selectionEnd
-        f.inputType = if (show) android.text.InputType.TYPE_CLASS_TEXT or android.text.InputType.TYPE_TEXT_VARIATION_VISIBLE_PASSWORD else android.text.InputType.TYPE_CLASS_TEXT or android.text.InputType.TYPE_TEXT_VARIATION_PASSWORD; f.setSelection(Math.max(0, sel)) }
+        f.inputType = if (show) android.text.InputType.TYPE_CLASS_TEXT or android.text.InputType.TYPE_TEXT_VARIATION_VISIBLE_PASSWORD else android.text.InputType.TYPE_CLASS_TEXT or android.text.InputType.TYPE_TEXT_VARIATION_PASSWORD; f.typeface = Fonts.ui(400); f.setSelection(Math.max(0, sel)) }
     row.addView(eye, FrameLayout.LayoutParams(ctx.px(36f), ctx.px(36f), Gravity.END or Gravity.CENTER_VERTICAL).apply { rightMargin = ctx.px(6f) })
     return row to f
 }
@@ -65,7 +65,7 @@ object Dialogs {
         s.add(text(ctx, info, 16f, Pal.MUTED))
         val (row, pw) = passwordRow(ctx); s.add(row); val err = errorText(ctx); s.add(err)
         val btns = LinearLayout(ctx).apply { orientation = LinearLayout.VERTICAL }
-        val no = button(ctx, "Cancel", "ghost"); val go = button(ctx, yes, if (danger) "danger" else "primary")
+        val no = button(ctx, L("Cancel"), "ghost"); val go = button(ctx, yes, if (danger) "danger" else "primary")
         pw.imeOptions = android.view.inputmethod.EditorInfo.IME_ACTION_GO; pw.setOnEditorActionListener { _, _, _ -> go.performClick(); true }
         for (b in listOf(go, no)) b.setPadding(ctx.px(21f), ctx.px(15f), ctx.px(21f), ctx.px(15f))
         btns.addView(go, lp(MATCH, WRAP)); btns.addView(no, lp(MATCH, WRAP).apply { topMargin = ctx.px(10f) }); s.add(btns)
@@ -81,10 +81,10 @@ object Dialogs {
     // ---------------------------------------------------------------- feedback: what went wrong with a reply (sent privately to the developer)
     fun dislike(done: (String) -> Unit) {
         val ctx = Host.act; val s = Sheet(360, bottom = true); var ok = false; var note = ""
-        s.title("What went wrong?")
-        s.add(text(ctx, "Rating sends this whole chat, up to this reply, privately to the developer so the problem can be fixed. To take it back, tap the same thumb again or delete the chat; otherwise it is deleted automatically after 90 days.", 14f, Pal.MUTED, lh = 1.45f))
-        val et = field(ctx, "Wrong answer, off topic, too long…", multiline = true); et.filters = arrayOf(android.text.InputFilter.LengthFilter(1000)); et.minHeight = ctx.px(104f); et.gravity = Gravity.TOP; s.add(et)
-        val save = button(ctx, "Save", "primary"); val no = button(ctx, "Cancel", "ghost")
+        s.title(L("What went wrong?"))
+        s.add(text(ctx, L("Rating sends this whole chat, up to this reply, privately to the developer so the problem can be fixed. To take it back, tap the same thumb again or delete the chat; otherwise it is deleted automatically after 90 days."), 14f, Pal.MUTED, lh = 1.45f))
+        val et = field(ctx, L("Wrong answer, off topic, too long…"), multiline = true); et.filters = arrayOf(android.text.InputFilter.LengthFilter(1000)); et.minHeight = ctx.px(104f); et.gravity = Gravity.TOP; s.add(et)
+        val save = button(ctx, L("Save"), "primary"); val no = button(ctx, L("Cancel"), "ghost")
         for (b in listOf(save, no)) b.setPadding(ctx.px(21f), ctx.px(15f), ctx.px(21f), ctx.px(15f))
         s.add(save); s.add(no, -6f)
         no.setOnClickListener { s.close() }
@@ -94,21 +94,21 @@ object Dialogs {
     fun confirm(title: String, info: String, yes: String, done: () -> Unit) {
         val ctx = Host.act; val s = Sheet(360, bottom = true)
         s.title(title); s.add(text(ctx, info, 14.5f, Pal.MUTED, lh = 1.45f))
-        val go = button(ctx, yes, "danger"); val no = button(ctx, "Cancel", "ghost")
+        val go = button(ctx, yes, "danger"); val no = button(ctx, L("Cancel"), "ghost")
         for (b in listOf(go, no)) b.setPadding(ctx.px(21f), ctx.px(15f), ctx.px(21f), ctx.px(15f))
         s.add(go, 4f); s.add(no, -6f)
         no.setOnClickListener { s.close() }; go.setOnClickListener { s.close(); done() }
         s.show(); Motion.arrive(go, 70L); Motion.arrive(no, 110L)
     }
     fun privacy() {
-        val ctx = Host.act; val pg = Page("Privacy"); val box = LinearLayout(ctx).apply { orientation = LinearLayout.VERTICAL; setPadding(ctx.px(20f), ctx.px(8f), ctx.px(20f), ctx.px(32f)) }
+        val ctx = Host.act; val pg = Page(L("Privacy")); val box = LinearLayout(ctx).apply { orientation = LinearLayout.VERTICAL; setPadding(ctx.px(20f), ctx.px(8f), ctx.px(20f), ctx.px(32f)) }
         pg.add(box)
         fun draw(raw: String): Boolean {
             val j = try { org.json.JSONObject(raw) } catch (_: Throwable) { return false }
             val secs = j.optJSONArray("sections") ?: return false
             box.removeAllViews(); var k = 0
             fun put(v: View, mt: Float) { box.addView(v, lp(MATCH, WRAP).apply { topMargin = ctx.px(mt) }); if (k < 14) Motion.arrive(v, 30L * k++) }
-            val up = j.optString("updated").take(20); if (up.isNotEmpty()) put(text(ctx, "Updated $up", 12.5f, Pal.FAINT), 0f)
+            val up = j.optString("updated").take(20); if (up.isNotEmpty()) put(text(ctx, Remote.f("Updated {date}", "date" to up), 12.5f, Pal.FAINT), 0f)
             val intro = j.optString("intro").take(2000); if (intro.isNotEmpty()) put(text(ctx, intro, 15.5f, Pal.TEXT, lh = 1.55f), 10f)
             for (i in 0 until Math.min(30, secs.length())) {
                 val o = secs.optJSONObject(i) ?: continue; val h = o.optString("h").take(120)
@@ -119,43 +119,43 @@ object Dialogs {
             return box.childCount > 0
         }
         val cached = Prefs.str("privacy"); var shown = cached != null && draw(cached)
-        if (!shown) box.addView(text(ctx, "Loading…", 15f, Pal.FAINT))
+        if (!shown) box.addView(text(ctx, L("Loading…"), 15f, Pal.FAINT))
         fun load() {
             Bg.run({ val r = Http.call("GET", Cfg.SITE + "/privacy.json", timeoutMs = 12000); if (r.code != 200 || r.body.length > 200_000) throw Exception("bad"); r.body }) { r ->
                 r.onSuccess { b -> if (b != cached && draw(b)) { Prefs.set("privacy", b); shown = true } }
                  .onFailure { if (shown) return@onFailure; box.removeAllViews()
-                    box.addView(text(ctx, "Couldn't load the privacy policy. Check your connection.", 15f, Pal.MUTED, lh = 1.5f))
-                    val again = button(ctx, "Try again", "ghost"); again.setOnClickListener { box.removeAllViews(); box.addView(text(ctx, "Loading…", 15f, Pal.FAINT)); load() }
+                    box.addView(text(ctx, L("Couldn't load the privacy policy. Check your connection."), 15f, Pal.MUTED, lh = 1.5f))
+                    val again = button(ctx, L("Try again"), "ghost"); again.setOnClickListener { box.removeAllViews(); box.addView(text(ctx, L("Loading…"), 15f, Pal.FAINT)); load() }
                     box.addView(again, lp(MATCH, WRAP).apply { topMargin = ctx.px(12f) }) }
             }
         }
         load(); pg.show()
     }
     fun sttSetup(ready: () -> Unit) {
-        val ctx = Host.act; val s = Sheet(380, bottom = true); s.title("Speech to text on your phone")
-        val info = text(ctx, "Xenon turns your voice into text right on this phone, so the sound never leaves it. It needs a one-time ${Stt.SIZE_MB} MB download.", 14.5f, Pal.MUTED, lh = 1.5f)
+        val ctx = Host.act; val s = Sheet(380, bottom = true); s.title(L("Speech to text on your phone"))
+        val info = text(ctx, Remote.f("Xenon turns your voice into text right on this phone, so the sound never leaves it. It needs a one-time {mb} MB download.", "mb" to Stt.SIZE_MB), 14.5f, Pal.MUTED, lh = 1.5f)
         val bar = FrameLayout(ctx).apply { background = box(Pal.S3, 4f, ctx); visibility = View.GONE }; val fill = View(ctx).apply { background = box(Pal.TEXT, 4f, ctx) }; bar.addView(fill, FrameLayout.LayoutParams(0, MATCH))
-        val go = button(ctx, "Download (${Stt.SIZE_MB} MB)", "primary"); val no = button(ctx, "Not now", "ghost")
+        val go = button(ctx, Remote.f("Download ({mb} MB)", "mb" to Stt.SIZE_MB), "primary"); val no = button(ctx, L("Not now"), "ghost")
         for (b in listOf(go, no)) b.setPadding(ctx.px(21f), ctx.px(15f), ctx.px(21f), ctx.px(15f))
         s.add(info); s.add(bar, 4f); (bar.layoutParams as LinearLayout.LayoutParams).height = ctx.px(4f); s.add(go, 6f); s.add(no, -6f)
         var open = true; s.onClose = { open = false }
         fun set(f: Float) { val w = bar.width.takeIf { it > 0 } ?: return; val lp = fill.layoutParams as FrameLayout.LayoutParams; val t = (w * f.coerceIn(0f, 1f)).toInt(); if (lp.width != t) { lp.width = t; fill.layoutParams = lp } }
         go.setOnClickListener {
             if (Stt.downloading) return@setOnClickListener
-            go.isEnabled = false; go.alpha = 0.5f; go.text = "Downloading…"; bar.visibility = View.VISIBLE; Motion.fadeIn(bar); info.setTextColor(Pal.MUTED)
-            Bg.run({ Stt.download(ctx) { f -> if (open) { set(f); go.text = if (f >= 0.92f) "Setting up…" else "Downloading… ${(f / 0.92f * 100).toInt()}%" } } }) { r ->
+            go.isEnabled = false; go.alpha = 0.5f; go.text = L("Downloading…"); bar.visibility = View.VISIBLE; Motion.fadeIn(bar); info.setTextColor(Pal.MUTED)
+            Bg.run({ Stt.download(ctx) { f -> if (open) { set(f); go.text = if (f >= 0.92f) L("Setting up…") else Remote.f("Downloading… {pct}%", "pct" to (f / 0.92f * 100).toInt()) } } }) { r ->
                 r.onSuccess { if (open) { s.close(); ready() } }
-                 .onFailure { e -> if (!open) return@onFailure; go.isEnabled = true; go.alpha = 1f; go.text = "Try again"; bar.visibility = View.GONE; set(0f); info.text = e.message ?: "Couldn't download the speech model"; info.setTextColor(Pal.DANGER) }
+                 .onFailure { e -> if (!open) return@onFailure; go.isEnabled = true; go.alpha = 1f; go.text = L("Try again"); bar.visibility = View.GONE; set(0f); info.text = e.message ?: L("Couldn't download the speech model"); info.setTextColor(Pal.DANGER) }
             }
         }
         no.setOnClickListener { s.close() }
         s.show(); Motion.arrive(info, 40L); Motion.arrive(go, 90L); Motion.arrive(no, 130L)
     }
     fun notifOffer(turnOn: () -> Unit) {
-        val ctx = Host.act; val s = Sheet(380, bottom = true); s.title("Know when Xenon is done")
-        s.add(text(ctx, "A reply finished while you were away. Turn on notifications and you'll get a quiet heads-up next time.", 14.5f, Pal.MUTED, lh = 1.5f))
-        val on = button(ctx, "Turn on", "primary").apply { setPadding(ctx.px(21f), ctx.px(15f), ctx.px(21f), ctx.px(15f)); setOnClickListener { s.close(); turnOn() } }
-        val later = button(ctx, "Not now", "text").apply { setTextColor(Pal.MUTED); setOnClickListener { s.close() } }
+        val ctx = Host.act; val s = Sheet(380, bottom = true); s.title(L("Know when Xenon is done"))
+        s.add(text(ctx, L("A reply finished while you were away. Turn on notifications and you'll get a quiet heads-up next time."), 14.5f, Pal.MUTED, lh = 1.5f))
+        val on = button(ctx, L("Turn on"), "primary").apply { setPadding(ctx.px(21f), ctx.px(15f), ctx.px(21f), ctx.px(15f)); setOnClickListener { s.close(); turnOn() } }
+        val later = button(ctx, L("Not now"), "text").apply { setTextColor(Pal.MUTED); setOnClickListener { s.close() } }
         s.add(on); s.add(later, -8f); s.show()
     }
     /** what is waiting to be sent, and the way to write a new one */
@@ -164,28 +164,40 @@ object Dialogs {
         val app = LinearLayout(ctx).apply { orientation = LinearLayout.VERTICAL }
         fun head(t: String) = app.addView(sectionHead(ctx, t), lp(MATCH, WRAP).apply { bottomMargin = ctx.px(2f) })
         fun setRow(): LinearLayout = LinearLayout(ctx).apply { orientation = LinearLayout.HORIZONTAL; gravity = Gravity.CENTER_VERTICAL; minimumHeight = ctx.px(44f) }
-        head("App")
-        val vr = setRow(); vr.addView(text(ctx, "Version", 15f, Pal.MUTED), lp(0, WRAP, 1f)); vr.addView(text(ctx, version, 15f, Pal.TEXT, weight = 600), lp(WRAP, WRAP).apply { leftMargin = ctx.px(12f) }); app.addView(vr, lp(MATCH, WRAP))
-        val ur = setRow(); val ut = text(ctx, "Checking for updates…", 14f, Pal.FAINT); val ub = button(ctx, "Check again", "text", small = true).apply { visibility = View.GONE; setTextColor(Pal.TEXT) }
+        head(L("App"))
+        val vr = setRow(); vr.addView(text(ctx, L("Version"), 15f, Pal.MUTED), lp(0, WRAP, 1f)); vr.addView(text(ctx, version, 15f, Pal.TEXT, weight = 600), lp(WRAP, WRAP).apply { leftMargin = ctx.px(12f) }); app.addView(vr, lp(MATCH, WRAP))
+        val ur = setRow(); val ut = text(ctx, L("Checking for updates…"), 14f, Pal.FAINT); val ub = button(ctx, L("Check again"), "text", small = true).apply { visibility = View.GONE; setTextColor(Pal.TEXT) }
         ur.addView(ut, lp(0, WRAP, 1f)); ur.addView(ub, lp(WRAP, WRAP).apply { leftMargin = ctx.px(8f); rightMargin = -ctx.px(12f) }); app.addView(ur, lp(MATCH, WRAP))
         val bar = FrameLayout(ctx).apply { background = box(Pal.S3, 4f, ctx); visibility = View.GONE }; val fill = View(ctx).apply { background = box(Pal.TEXT, 4f, ctx) }; bar.addView(fill, FrameLayout.LayoutParams(0, MATCH)); app.addView(bar, lp(MATCH, ctx.px(4f)).apply { topMargin = ctx.px(2f); bottomMargin = ctx.px(6f) })
         val note = LinearLayout(ctx).apply { orientation = LinearLayout.VERTICAL }
-        note.addView(sectionHead(ctx, "Notifications"), lp(MATCH, WRAP).apply { bottomMargin = ctx.px(2f) })
+        note.addView(sectionHead(ctx, L("Notifications")), lp(MATCH, WRAP).apply { bottomMargin = ctx.px(2f) })
         val nr = LinearLayout(ctx).apply { orientation = LinearLayout.HORIZONTAL; gravity = Gravity.CENTER_VERTICAL; minimumHeight = ctx.px(56f); isClickable = true }
         val nt = LinearLayout(ctx).apply { orientation = LinearLayout.VERTICAL }
-        nt.addView(text(ctx, "Reply notifications", 15f, Pal.TEXT)); nt.addView(text(ctx, "Get notified when Xenon is done", 12.5f, Pal.MUTED, lh = 1.4f))
+        nt.addView(text(ctx, L("Reply notifications"), 15f, Pal.TEXT)); nt.addView(text(ctx, L("Get notified when Xenon is done"), 12.5f, Pal.MUTED, lh = 1.4f))
         val sw = Switch2(ctx); sw.setOn(notifOn(), now = true); sw.importantForAccessibility = View.IMPORTANT_FOR_ACCESSIBILITY_NO
         nr.addView(nt, lp(0, WRAP, 1f)); nr.addView(sw, lp(WRAP, WRAP).apply { leftMargin = ctx.px(16f) })
-        fun describe() { nr.contentDescription = "Reply notifications, " + if (sw.on) "on" else "off" }; describe()
+        fun describe() { nr.contentDescription = L("Reply notifications, ") + if (sw.on) L("on") else L("off") }; describe()
         nr.setOnClickListener { sw.setOn(!sw.on); setNotif(sw.on); describe() }; note.addView(nr, lp(MATCH, WRAP))
         val focus = android.view.ViewTreeObserver.OnWindowFocusChangeListener { f -> if (f) { val now = notifOn(); if (now != sw.on) { sw.setOn(now); describe() } } }
         nr.addOnAttachStateChangeListener(object : View.OnAttachStateChangeListener { override fun onViewAttachedToWindow(v: View) { v.viewTreeObserver.addOnWindowFocusChangeListener(focus) }; override fun onViewDetachedFromWindow(v: View) { v.viewTreeObserver.removeOnWindowFocusChangeListener(focus) } })
         s.add(note, 8f); s.add(app, 8f)
+        val links = Remote.conf.links
+        if (links.isNotEmpty()) {
+            val more = LinearLayout(ctx).apply { orientation = LinearLayout.VERTICAL }
+            more.addView(sectionHead(ctx, L("More")), lp(MATCH, WRAP).apply { bottomMargin = ctx.px(2f) })
+            for (k in links) {
+                val r = setRow(); r.isClickable = true; r.contentDescription = k.label
+                r.addView(text(ctx, k.label, 15f, Pal.TEXT), lp(0, WRAP, 1f)); r.addView(Ico(ctx, "link", 16, 1.8f, Pal.FAINT), lp(ctx.px(16f), ctx.px(16f)))
+                r.pressFx(); r.setOnClickListener { if (Conf.safeUrl(k.url)) (Host.act as? Platform)?.openUrl(k.url) }
+                more.addView(r, lp(MATCH, WRAP))
+            }
+            s.add(more, 8f)
+        }
         var cur: JSONObject? = state()
         val paint: (JSONObject?) -> Unit = { st ->
             val k = st?.optString("state") ?: "idle"; val pr = st?.optInt("progress") ?: 0
-            ut.text = when (k) { "checking" -> "Checking for updates…"; "uptodate" -> "You have the latest version"; "available" -> "Version ${st?.optString("latest")} is ready"; "downloading" -> "Downloading… $pr%"; "installing" -> st?.optString("message").orEmpty().ifEmpty { "Installing…" }; "error" -> st?.optString("message").orEmpty().ifEmpty { "Couldn't check for updates" }; else -> "" }
-            ub.visibility = if (k in listOf("available", "error", "uptodate")) View.VISIBLE else View.GONE; ub.text = if (k == "available") "Update" else "Check again"
+            ut.text = when (k) { "checking" -> L("Checking for updates…"); "uptodate" -> L("You have the latest version"); "available" -> Remote.f("Version {v} is ready", "v" to (st?.optString("latest") ?: "")); "downloading" -> Remote.f("Downloading… {pct}%", "pct" to pr); "installing" -> st?.optString("message").orEmpty().ifEmpty { L("Installing…") }; "error" -> st?.optString("message").orEmpty().ifEmpty { L("Couldn't check for updates") }; else -> "" }
+            ub.visibility = if (k in listOf("available", "error", "uptodate")) View.VISIBLE else View.GONE; ub.text = if (k == "available") L("Update") else L("Check again")
             bar.visibility = if (k == "downloading") View.VISIBLE else View.GONE; val target = (Math.max(0, pr) / 100f * (bar.width.takeIf { w -> w > 0 } ?: ctx.dp(300))).toInt(); val from = (fill.layoutParams as FrameLayout.LayoutParams).width
             if (from != target) fill.layoutParams = (fill.layoutParams as FrameLayout.LayoutParams).also { lp -> lp.width = target }
         }
@@ -198,13 +210,13 @@ object Dialogs {
     class CropResult(val x: Float, val y: Float, val size: Float)
     fun crop(bmp: Bitmap, gif: ByteArray?, done: (CropResult?) -> Unit) {
         val ctx = Host.act; val s = Sheet(420); var result: CropResult? = null
-        s.title("Adjust photo")
+        s.title(L("Adjust photo"))
         val stageSize = Math.min(ctx.px(300f), Math.min(ctx.px(420f), Host.root.width - ctx.px(38f)) - ctx.px(42f))
         val stage = CropView(ctx, bmp, gif); val holder = FrameLayout(ctx); holder.addView(stage, FrameLayout.LayoutParams(stageSize, stageSize, Gravity.CENTER_HORIZONTAL)); s.add(holder)
         val zoom = SliderView(ctx, 1f, 4f); zoom.onChange = { v -> stage.setZoom(v) }; stage.onZoom = { z -> zoom.set(z) }
         s.add(zoom, -8f, -8f)
         val row = LinearLayout(ctx).apply { orientation = LinearLayout.HORIZONTAL }
-        val no = button(ctx, "Cancel", "ghost"); val go = button(ctx, "Save", "primary"); row.addView(no, lp(0, WRAP, 1f)); row.addView(go, lp(0, WRAP, 1f).apply { leftMargin = ctx.px(10f) }); s.add(row)
+        val no = button(ctx, L("Cancel"), "ghost"); val go = button(ctx, L("Save"), "primary"); row.addView(no, lp(0, WRAP, 1f)); row.addView(go, lp(0, WRAP, 1f).apply { leftMargin = ctx.px(10f) }); s.add(row)
         no.setOnClickListener { s.close() }; go.setOnClickListener { result = stage.result(); s.close() }
         s.onClose = { done(result) }; s.show()
     }

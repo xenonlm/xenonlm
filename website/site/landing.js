@@ -1,3 +1,4 @@
+if (/(^|[#&])(type=recovery|error_code=)/.test(location.hash)) location.replace("/app" + location.hash);
 const dlg = document.getElementById("privacy");
 const clean = () => history.replaceState(null, "", location.pathname + location.search);
 const open = () => { if (!dlg.open) dlg.showModal(); };

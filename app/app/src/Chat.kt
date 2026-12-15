@@ -54,7 +54,7 @@ class MainView(private val ctx: Context, private val pf: Platform) : Shell(ctx),
     private val topbar = LinearLayout(ctx); private val topSpacer = View(ctx); private val bottomSpacer = View(ctx)
     private val modelName = text(ctx, "Xenon-Nano", 15f, Pal.TEXT, weight = 600).apply { maxLines = 1; ellipsize = android.text.TextUtils.TruncateAt.END }
     private val modelBtn = LinearLayout(ctx)
-    private val dock = LinearLayout(ctx); private val composer = Composer(ctx); private val fullBanner = LinearLayout(ctx)
+    private val dock = LinearLayout(ctx); private val composer = Composer(ctx); private val fullBanner = LinearLayout(ctx); private val notice = LinearLayout(ctx)
     private val palette = CmdPalette(ctx) { c -> runCmd(c, "") }
     private val netBanner = LinearLayout(ctx); private val netText = text(ctx, "", 13.5f, Pal.MUTED); private val syncBar = View(ctx)
     private val sidebar = Sidebar(ctx, this); private var scrimView = View(ctx)
@@ -75,7 +75,7 @@ class MainView(private val ctx: Context, private val pf: Platform) : Shell(ctx),
         val nc = roundIcon(ctx, "compose", 40, 20, Pal.MUTED, Color.TRANSPARENT); nc.setOnClickListener { newChat() }
         // the model picker sits in the middle of the top bar (name + chevron), like the website
         modelBtn.orientation = LinearLayout.HORIZONTAL; modelBtn.gravity = Gravity.CENTER_VERTICAL; modelBtn.setPadding(ctx.px(12f), 0, ctx.px(10f), 0)
-        modelBtn.isClickable = true; modelBtn.isFocusable = true; modelBtn.contentDescription = "Model"
+        modelBtn.isClickable = true; modelBtn.isFocusable = true; modelBtn.contentDescription = L("Model")
         modelBtn.background = android.graphics.drawable.StateListDrawable().apply { setExitFadeDuration(Motion.CHANGE.toInt()); val r = ctx.fdp(10f)
             addState(intArrayOf(android.R.attr.state_selected), roundedBg(Pal.S1, r)); addState(intArrayOf(android.R.attr.state_pressed), roundedBg(Pal.S1, r)); addState(intArrayOf(), roundedBg(Color.TRANSPARENT, r)) }
         modelBtn.addView(modelName, LinearLayout.LayoutParams(WRAP, WRAP)); modelBtn.addView(Ico(ctx, "chev", 16, 1.8f, Pal.MUTED), LinearLayout.LayoutParams(ctx.px(16f), ctx.px(16f)).apply { leftMargin = ctx.px(4f) })
@@ -84,14 +84,16 @@ class MainView(private val ctx: Context, private val pf: Platform) : Shell(ctx),
         mainLayer.addView(topbar, FrameLayout.LayoutParams(MATCH, ctx.dp(52), Gravity.TOP))
         // banners
         netBanner.orientation = LinearLayout.HORIZONTAL; netBanner.gravity = Gravity.CENTER_VERTICAL; netBanner.background = box(Pal.S1, 999f, ctx, Pal.LINE_HI); netBanner.setPadding(ctx.px(17f), ctx.px(9f), ctx.px(9f), ctx.px(9f)); netBanner.visibility = GONE
-        netBanner.addView(netText.apply { maxLines = 2 }, LinearLayout.LayoutParams(0, WRAP, 1f)); val retry = button(ctx, "Retry", "retry"); retry.setOnClickListener { refreshAll() }; netBanner.addView(retry, LinearLayout.LayoutParams(WRAP, WRAP).apply { leftMargin = ctx.px(10f) })
+        netBanner.addView(netText.apply { maxLines = 2 }, LinearLayout.LayoutParams(0, WRAP, 1f)); val retry = button(ctx, L("Retry"), "retry"); retry.setOnClickListener { refreshAll() }; netBanner.addView(retry, LinearLayout.LayoutParams(WRAP, WRAP).apply { leftMargin = ctx.px(10f) })
         mainLayer.addView(netBanner, FrameLayout.LayoutParams(MATCH, WRAP, Gravity.TOP).apply { leftMargin = ctx.px(12f); rightMargin = ctx.px(12f) })
         syncBar.background = box(Pal.MUTED, 0f, ctx); syncBar.visibility = GONE; mainLayer.addView(syncBar, FrameLayout.LayoutParams(MATCH, ctx.dp(2), Gravity.TOP))
         // dock: full banner or composer
         dock.orientation = LinearLayout.VERTICAL; dock.setBackgroundColor(Pal.BG)
         fullBanner.orientation = LinearLayout.HORIZONTAL; fullBanner.gravity = Gravity.CENTER_VERTICAL; fullBanner.background = box(Pal.S1, 999f, ctx); fullBanner.setPadding(ctx.px(18f), ctx.px(8f), ctx.px(8f), ctx.px(8f)); fullBanner.visibility = GONE
-        fullBanner.addView(text(ctx, "This chat is full.", 14f, Pal.MUTED), LinearLayout.LayoutParams(0, WRAP, 1f)); val fn = button(ctx, "New chat", "primary", small = true); fn.setOnClickListener { newChat() }; fullBanner.addView(fn, LinearLayout.LayoutParams(WRAP, WRAP).apply { leftMargin = ctx.px(12f) })
+        fullBanner.addView(text(ctx, L("This chat is full."), 14f, Pal.MUTED), LinearLayout.LayoutParams(0, WRAP, 1f)); val fn = button(ctx, L("New chat"), "primary", small = true); fn.setOnClickListener { newChat() }; fullBanner.addView(fn, LinearLayout.LayoutParams(WRAP, WRAP).apply { leftMargin = ctx.px(12f) })
         dock.addView(fullBanner, LinearLayout.LayoutParams(MATCH, WRAP).apply { bottomMargin = ctx.px(10f) }); composer.isClickable = true; dock.addView(palette, LinearLayout.LayoutParams(MATCH, WRAP).apply { bottomMargin = ctx.px(8f); leftMargin = ctx.px(2f); rightMargin = ctx.px(2f) }); dock.addView(composer, LinearLayout.LayoutParams(MATCH, WRAP))
+        notice.orientation = LinearLayout.HORIZONTAL; notice.gravity = Gravity.CENTER_VERTICAL; notice.background = box(Pal.S1, 18f, ctx); notice.setPadding(ctx.px(16f), ctx.px(8f), ctx.px(6f), ctx.px(8f)); notice.visibility = GONE
+        dock.addView(notice, 0, LinearLayout.LayoutParams(MATCH, WRAP).apply { bottomMargin = ctx.px(10f) }); syncNotice(); Remote.changed = { syncNotice() }
         mainLayer.addView(dock, FrameLayout.LayoutParams(MATCH, WRAP, Gravity.BOTTOM))
         // shell parts
         scrimView.setBackgroundColor(Pal.DRAWER); scrimView.visibility = GONE; scrimView.setOnClickListener { close() }
@@ -131,7 +133,7 @@ class MainView(private val ctx: Context, private val pf: Platform) : Shell(ctx),
         if (!idle && spot != null && App.chats.any { it.id == spot }) openChat(spot) else newChat()
         App.touch(); loadProfile(); loadChats { ok -> netBanner(if (ok) null else offlineMsg()); if (ok && App.chatId != null && App.chats.none { it.id == App.chatId }) newChat() }
     }
-    private fun offlineMsg() = "Can't reach the server. Your chats are safe."
+    private fun offlineMsg() = L("Can't reach the server. Your chats are safe.")
     private fun netBanner(msg: String?) {
         netRetry?.let { removeCallbacks(it) }
         if (msg == null) { netBanner.visibility = GONE; return }
@@ -181,7 +183,7 @@ class MainView(private val ctx: Context, private val pf: Platform) : Shell(ctx),
     }
     override fun open(id: String) { close(); openChat(id) }
     private fun openChat(id: String) {
-        if (App.busy) { close(); Toaster.show("Xenon is still replying"); return }
+        if (App.busy) { close(); Toaster.show(L("Xenon is still replying")); return }
         if (composer.recording) finishRec(false)
         dropFailed(); removeSupport(); if (App.editing != null) stopEdit()
         App.chatId = id; close(); sidebar.render(); restoreDraft(); setFull(App.chat(id)?.status == "full")
@@ -206,20 +208,20 @@ class MainView(private val ctx: Context, private val pf: Platform) : Shell(ctx),
             }.onFailure { done(false); if (!hadCache && App.chatId == id) { App.messages = ArrayList(); refreshList() } } }
     }
     override fun renamed(c: Chat, t: String) {
-        Bg.run({ Api.renameChat(c.id, t) }) { r -> if (r.isFailure) Toaster.show("Rename failed") else { c.title = t; Cache.saveChats(App.chats) }; sidebar.render() }
+        Bg.run({ Api.renameChat(c.id, t) }) { r -> if (r.isFailure) Toaster.show(L("Rename failed")) else { c.title = t; Cache.saveChats(App.chats) }; sidebar.render() }
     }
     override fun deleted(c: Chat) {
         Bg.run({ Api.deleteChat(c.id) }) { r ->
-            if (r.isFailure) return@run Toaster.show("Delete failed")
+            if (r.isFailure) return@run Toaster.show(L("Delete failed"))
             App.chats.removeAll { it.id == c.id }; Cache.saveChats(App.chats); Cache.forgetChat(c.id); Feedback.forgetChat(c.id)
-            if (App.chatId == c.id) newChat() else sidebar.render(); Toaster.show("Chat deleted")
+            if (App.chatId == c.id) newChat() else sidebar.render(); Toaster.show(L("Chat deleted"))
         }
     }
     override fun deletedMany(ids: List<String>, done: (Boolean) -> Unit) {
         Bg.run({ Api.deleteChats(ids) }) { r ->
-            if (r.isFailure) { Toaster.show("Delete failed. Check your connection."); return@run done(false) }
+            if (r.isFailure) { Toaster.show(L("Delete failed. Check your connection.")); return@run done(false) }
             val gone = ids.toSet(); App.chats.removeAll { it.id in gone }; Cache.saveChats(App.chats); for (id in ids) { Cache.forgetChat(id); Feedback.forgetChat(id) }
-            done(true); if (App.chatId in gone) newChat() else sidebar.render(); Toaster.show(if (ids.size == 1) "Chat deleted" else "${ids.size} chats deleted")
+            done(true); if (App.chatId in gone) newChat() else sidebar.render(); Toaster.show(if (ids.size == 1) L("Chat deleted") else "${ids.size} chats deleted")
         }
     }
     private fun restoreDraft() { composer.setText(Cache.draft(App.chatId)); syncSend() }
@@ -236,7 +238,7 @@ class MainView(private val ctx: Context, private val pf: Platform) : Shell(ctx),
     // ---- "+" menu, model menu
     private fun plusMenu() {
         val items = ArrayList<MenuItem>()
-        items.add(MenuItem("Web search", "globe", kind = "switch", on = false, closeOnTap = false, dim = true) { Toaster.show("Web search isn't available yet") })
+        if (Remote.on("web_search")) items.add(MenuItem(L("Web search"), "globe", kind = "switch", on = false, closeOnTap = false, dim = true) { Toaster.show(L("Web search isn't available yet")) })
         if (items.isNotEmpty()) { composer.plusOpen(true); Pop.show(composer.plus, items, above = true, minDp = 250, onClose = { composer.plusOpen(false) }) }
     }
     private var genSpace: String? = null
@@ -246,7 +248,7 @@ class MainView(private val ctx: Context, private val pf: Platform) : Shell(ctx),
         return l.firstOrNull { it.optString("id") == id } ?: l.firstOrNull { it.optString("id") == Prefs.str("modelDefault") } ?: l.first()
     }
     private fun levelOf(m: JSONObject): String? { val l = m.optJSONArray("levels") ?: return null; if (l.length() == 0) return null; val want = Prefs.str("level"); return if ((0 until l.length()).any { l.optString(it) == want }) want else "base" }
-    private fun modelLabel(m: JSONObject): String = m.optString("name", "Xenon-Nano") + if (levelOf(m) == "high") " · High" else ""
+    private fun modelLabel(m: JSONObject): String = m.optString("name", "Xenon-Nano") + if (levelOf(m) == "high") " · " + L("High") else ""
     private fun syncSpace() { val s = currentModel().optString("space"); App.spaceBase = if (s.isNotEmpty()) s else null }
     private fun setModelName(n: String) { modelName.text = n }
     /** the picker is filled while held and while its menu is open; it clears over 120ms (Change) */
@@ -263,7 +265,7 @@ class MainView(private val ctx: Context, private val pf: Platform) : Shell(ctx),
         }
     }
     private fun fetchWebAvail() { Bg.run({ Api.models() }) { r -> r.onSuccess { a -> val any = (0 until a.length()).any { a.getJSONObject(it).optBoolean("search") }; App.webAvail = any; Prefs.set("webAvail", any) } } }
-    private fun levelName(l: String) = if (l == "base") "Medium" else l.replaceFirstChar { it.uppercase() }
+    private fun levelName(l: String) = if (l == "base") L("Medium") else l.replaceFirstChar { it.uppercase() }
     private fun effortMenu() {
         val cm = currentModel(); val lv = cm.optJSONArray("levels") ?: return
         val items = (0 until lv.length()).map { lv.optString(it) }.map { l -> MenuItem(levelName(l), kind = "check", on = levelOf(cm) == l) { Prefs.set("level", l); setModelName(modelLabel(cm)) } }
@@ -272,7 +274,7 @@ class MainView(private val ctx: Context, private val pf: Platform) : Shell(ctx),
     private fun modelMenu() {
         val cur = currentModel().optString("id"); val items = (0 until modelList.length()).map { modelList.getJSONObject(it) }.map { m -> MenuItem(m.optString("name"), kind = "check", on = m.optString("id") == cur) { Prefs.set("model", m.optString("id")); setModelName(modelLabel(m)); syncSpace() } }.toMutableList()
         val cm = currentModel(); val lv = cm.optJSONArray("levels")
-        if (lv != null && lv.length() > 0) items.add(MenuItem("Effort", sub = levelName(levelOf(cm) ?: "base"), kind = "normal") { effortMenu() })
+        if (lv != null && lv.length() > 0) items.add(MenuItem(L("Effort"), sub = levelName(levelOf(cm) ?: "base"), kind = "normal") { effortMenu() })
         modelOpen(true); Pop.show(modelBtn, items, above = false, minDp = 190, gapDp = 6f, center = true, onClose = { modelOpen(false) })
     }
 
@@ -284,14 +286,16 @@ class MainView(private val ctx: Context, private val pf: Platform) : Shell(ctx),
     }
     private fun runCmd(c: Cmd, arg: String) {
         palette.hide(); val cid = App.chatId; val chat = App.chat(cid)
-        when (c.name) {
+        when (c.action) {
             "export" -> { if (chat == null || cid == null) return composer.shake(); composer.setText(""); exportChat(cid, chat.title) }
             "clear" -> {
                 if (chat == null || cid == null || App.messages.none { it.id != null } || App.busy || App.generating) return composer.shake()
                 composer.setText(""); hideKeyboard()
-                Dialogs.confirm("Clear this chat?", "Every message in \u201C${chat.title}\u201D is removed for good. The chat stays in your list.", "Clear") { clearChat(cid) }
+                Dialogs.confirm(L("Clear this chat?"), Remote.f("Every message in \u201C{title}\u201D is removed for good. The chat stays in your list.", "title" to chat.title), L("Clear")) { clearChat(cid) }
             }
             "help" -> { composer.setText(""); hideKeyboard(); removeSupport(); val h = Msg(null, "help", Commands.helpText()); App.messages.add(h); adapter.enterMsgs.add(h); refreshList(); list.toBottom() }
+            "prompt" -> { if (App.busy || App.generating) return composer.shake(); composer.setText(if (arg.isEmpty()) c.text else c.text + "\n\n" + arg); send() }
+            "link" -> { composer.setText(""); hideKeyboard(); if (Conf.safeUrl(c.text)) pf.openUrl(c.text) }
         }
     }
     private fun exportChat(cid: String, title: String) {
@@ -319,11 +323,11 @@ class MainView(private val ctx: Context, private val pf: Platform) : Shell(ctx),
     private fun startRec() {
         if (composer.recording || App.generating) return
         Perm.ask(Host.act, Manifest.permission.RECORD_AUDIO) { ok ->
-            if (!ok) return@ask Toaster.show("Allow the microphone to dictate")
+            if (!ok) return@ask Toaster.show(L("Allow the microphone to dictate"))
             if (!Stt.ready(ctx)) { hideKeyboard(); return@ask Dialogs.sttSetup { startRec() } }
             val d = Dictation(ctx.applicationContext); val base = composer.text()
             d.onText = { t -> if (dict === d) { composer.setText(joined(base, t)); composer.input.setSelection(composer.input.text.length) } }
-            if (!d.start()) return@ask Toaster.show("Couldn't start the microphone")
+            if (!d.start()) return@ask Toaster.show(L("Couldn't start the microphone"))
             dict = d; dictBase = base; beginRec()
         }
     }
@@ -335,13 +339,13 @@ class MainView(private val ctx: Context, private val pf: Platform) : Shell(ctx),
         val d = dict ?: return; recTick?.let { removeCallbacks(it) }; val my = ++recId
         val base = dictBase
         if (!send) { d.cancel(); dict = null; composer.setText(base); composer.showRecording(false); return }
-        composer.setBusy(true, "Finishing…")
+        composer.setBusy(true, L("Finishing…"))
         composer.recCancel.setOnClickListener { recId++; d.cancel(); dict = null; composer.setText(base); composer.showRecording(false); composer.recCancel.setOnClickListener { finishRec(false) } }
         Bg.run({ d.finish() }) { res ->
             if (recId != my) return@run; dict = null; composer.recCancel.setOnClickListener { finishRec(false) }
-            res.onSuccess { t -> composer.setText(joined(base, t).take(8000)) }.onFailure { composer.setText(base); Toaster.show(it.message ?: "Couldn't turn that into text") }
+            res.onSuccess { t -> composer.setText(joined(base, t).take(8000)) }.onFailure { composer.setText(base); Toaster.show(it.message ?: L("Couldn't turn that into text")) }
             composer.showRecording(false); composer.input.requestFocus()
-            if (res.getOrNull().isNullOrEmpty() && res.isSuccess) Toaster.show("Didn't catch anything")
+            if (res.getOrNull().isNullOrEmpty() && res.isSuccess) Toaster.show(L("Didn't catch anything"))
         }
     }
     private var dictBase = ""
@@ -353,7 +357,7 @@ class MainView(private val ctx: Context, private val pf: Platform) : Shell(ctx),
         when {
             now != 0 && (now > 0) == up -> { Feedback.clear(m); refreshList() }                                     // the same thumb again takes it back
             up -> { Feedback.save(App.chatId, title, App.messages, m, 1, ""); Feedback.justRated = m.id; refreshList() }
-            else -> { hideKeyboard(); Dialogs.dislike { note -> Feedback.save(App.chatId, title, App.messages, m, -1, note); Feedback.justRated = m.id; refreshList(); Toaster.show("Thanks, sent") } }
+            else -> { hideKeyboard(); Dialogs.dislike { note -> Feedback.save(App.chatId, title, App.messages, m, -1, note); Feedback.justRated = m.id; refreshList(); Toaster.show(L("Thanks, sent")) } }
         }
     }
 
@@ -361,12 +365,13 @@ class MainView(private val ctx: Context, private val pf: Platform) : Shell(ctx),
     private var langOk: String? = null
     private fun send() {
         if (App.generating) return stopGen()
+        if (!AgeGate.ok) { AgeGate.check(pf); return }
         val text = composer.text().trim()
         if (App.editing != null) { if ((text.isNotEmpty() || App.editPrefix.isNotEmpty()) && !App.busy) submitEdit(text); return }
         Commands.parse(text)?.let { (c, arg) -> runCmd(c, arg); return }
         if (text.isEmpty() || App.busy) return
         if (text.isNotEmpty() && langOk != text) {                                       // first find out what language it is: he only reads English, other languages are translated on the phone
-            Tr.detect(text) { l -> if (l != "en" && !Tr.supported(l)) Toaster.show("Xenon can't read that language yet. Please write in English.") else { langOk = text; send() } }
+            Tr.detect(text) { l -> if (l != "en" && !Tr.supported(l)) Toaster.show(L("Xenon can't read that language yet. Please write in English.")) else { langOk = text; send() } }
             return
         }
         langOk = null
@@ -379,7 +384,7 @@ class MainView(private val ctx: Context, private val pf: Platform) : Shell(ctx),
             var cid = hadChat
             if (cid == null) { val c = Api.newChat(title, "xenon-lite"); cid = c.id; Bg.ui { App.chats.add(0, c); App.chatId = c.id; sidebar.render() } }
             val saved = Api.addUserMessage(cid, content); Bg.ui { tmp.id = saved.id; refreshList() }; cid
-        }) { _ -> App.messages.remove(tmp); refreshList(); composer.setText(text); Toaster.show("Couldn't send. Check your connection.") }
+        }) { _ -> App.messages.remove(tmp); refreshList(); composer.setText(text); Toaster.show(L("Couldn't send. Check your connection.")) }
     }
     private fun regenerate0() {
         if (App.busy) return; App.busy = true; syncSend(); dropFailed(); removeSupport()
@@ -424,7 +429,7 @@ class MainView(private val ctx: Context, private val pf: Platform) : Shell(ctx),
                 if (!ev.isNull("id") && ev.has("id")) m.id = ev.optLong("id"); if (ev.has("tokens") && !ev.isNull("tokens")) m.tokens = ev.optInt("tokens"); if (ev.has("tps") && !ev.isNull("tps")) m.tps = ev.optDouble("tps")
                 m.content = (if (ev.has("final") && !ev.isNull("final")) ev.optString("final") else m.content).trim().ifEmpty { "…" }; finish(r, cid)
             }
-            "saved" -> { if (!ev.isNull("id") && ev.has("id") && ev.optLong("id") != 0L) { m.id = ev.optLong("id"); Cache.saveMessages(cid, App.messages) } else Toaster.show("Couldn't save that reply") }
+            "saved" -> { if (!ev.isNull("id") && ev.has("id") && ev.optLong("id") != 0L) { m.id = ev.optLong("id"); Cache.saveMessages(cid, App.messages) } else Toaster.show(L("Couldn't save that reply")) }
             "stopped" -> { r.finished = true; Live.clear(); App.messages.remove(m); refreshList(); endRun() }
             "full" -> { r.finished = true; Live.clear(); App.messages.remove(m); refreshList(); setFull(true); endRun() }
             "error" -> fail(r, Exception(ev.optString("v")))
@@ -439,7 +444,7 @@ class MainView(private val ctx: Context, private val pf: Platform) : Shell(ctx),
         App.chat(cid)?.let { c -> c.updatedAt = java.text.SimpleDateFormat("yyyy-MM-dd'T'HH:mm:ss", java.util.Locale.US).also { it.timeZone = java.util.TimeZone.getTimeZone("UTC") }.format(java.util.Date()) + "Z"; App.chats.remove(c); App.chats.add(0, c); sidebar.render(); Cache.saveChats(App.chats) }
         Cache.saveMessages(cid, App.messages); App.touch()
         val answer = Md.answerOf(m.content).replace(Regex("\\s+"), " ").trim().take(300)
-        pf.notifyReply(cid, App.chat(cid)?.title ?: "Xenon", answer, pf.foreground() && App.chatId == cid)
+        pf.notifyReply(cid, App.chat(cid)?.title ?: L("Xenon"), answer, pf.foreground() && App.chatId == cid)
         maybeSupport(cid); syncSend()
     }
     private fun fail(r: Run, e: Throwable) { if (r.finished) return; r.finished = true; Live.error = Fmt.friendly(e); App.busy = false; setGenerating(false); refreshList(); syncSend() }
@@ -463,23 +468,40 @@ class MainView(private val ctx: Context, private val pf: Platform) : Shell(ctx),
         App.busy = true; syncSend(); stopEdit(); hideKeyboard()
         val i = App.messages.indexOfFirst { it.id == m.id && m.id != null }; if (i < 0) { App.busy = false; syncSend(); return }
         App.messages = ArrayList(App.messages.subList(0, i + 1)); App.messages[i].content = content; App.messages[i].lang = null; App.messages[i].en = null; refreshList()
-        val fm = Fmt.FILE_RE.find(prefix); val titleSrc = text.ifEmpty { fm?.groupValues?.get(1) ?: "New chat" }; val cid = App.chatId!!
+        val fm = Fmt.FILE_RE.find(prefix); val titleSrc = text.ifEmpty { fm?.groupValues?.get(1) ?: L("New chat") }; val cid = App.chatId!!
         stream(true, {
             Api.editMessage(m.id!!, content)
             if (i == 0) { val t = Fmt.shortTitle(titleSrc); try { Api.renameChat(cid, t); Bg.ui { App.chat(cid)?.title = t; sidebar.render(); Cache.saveChats(App.chats) } } catch (_: Throwable) {} }
             Api.deleteAfter(cid, m.id!!); val mid = m.id!!; Bg.ui { Feedback.forgetAfter(cid, mid) }; cid
-        }) { _ -> Toaster.show("Edit failed"); openChat(cid) }
+        }) { _ -> Toaster.show(L("Edit failed")); openChat(cid) }
     }
 
     // ================================================================ row actions
     override fun copy(text: String, done: () -> Unit) { (ctx.getSystemService(Context.CLIPBOARD_SERVICE) as ClipboardManager).setPrimaryClip(ClipData.newPlainText("Xenon", text)); done() }
     override fun openSource(r: JSONObject) {
-        val url = r.optString("url"); if (!url.startsWith("https://", true)) return Toaster.show("Blocked: that link isn't secure")
+        val url = r.optString("url"); if (!url.startsWith("https://", true)) return Toaster.show(L("Blocked: that link isn't secure"))
         if (r.optBoolean("safe")) return pf.openUrl(url)
-        Toaster.show("Checking the link…"); Bg.run({ Api.checkLink(url) }) { res -> if (res.getOrDefault(false)) pf.openUrl(url) else Toaster.show("Blocked: that link isn't safe") }
+        Toaster.show(L("Checking the link…")); Bg.run({ Api.checkLink(url) }) { res -> if (res.getOrDefault(false)) pf.openUrl(url) else Toaster.show(L("Blocked: that link isn't safe")) }
+    }
+    private fun syncNotice() {
+        notice.removeAllViews()
+        val c = Remote.conf; val old = Remote.tooOld(); val b = c.banner
+        if (!old && (b == null || Prefs.str("banner_seen") == b.id)) { notice.visibility = GONE; return }
+        notice.addView(text(ctx, "", 14f, Pal.MUTED, lh = 1.4f).also { Rich.set(it, if (old) c.minText else b!!.text) }, LinearLayout.LayoutParams(0, WRAP, 1f))
+        if (old) {
+            val u = button(ctx, L("Update"), "primary", small = true); u.setOnClickListener { openSettings() }
+            notice.addView(u, LinearLayout.LayoutParams(WRAP, WRAP).apply { leftMargin = ctx.px(10f); rightMargin = ctx.px(2f) })
+        } else {
+            val bn = b!!
+            if (bn.url.isNotEmpty()) { val o = button(ctx, L("Open"), small = true); o.setOnClickListener { if (Conf.safeUrl(bn.url)) pf.openUrl(bn.url) }; notice.addView(o, LinearLayout.LayoutParams(WRAP, WRAP).apply { leftMargin = ctx.px(10f) }) }
+            val x = roundIcon(ctx, "x", 36, 16, Pal.MUTED, Color.TRANSPARENT); x.contentDescription = L("Dismiss"); x.pressFx()
+            x.setOnClickListener { Prefs.set("banner_seen", bn.id); notice.visibility = GONE }
+            notice.addView(x, LinearLayout.LayoutParams(ctx.px(36f), ctx.px(36f)).apply { leftMargin = ctx.px(4f) })
+        }
+        val was = notice.visibility; notice.visibility = VISIBLE; if (was != VISIBLE) Motion.arrive(notice)
     }
     private fun maybeSupport(cid: String) {
-        if (Prefs.str("support") == "off") return
+        if (Prefs.str("support") == "off" || !Remote.on("support")) return
         val n = App.messages.count { it.role == "user" }; val key = "$cid:$n"; if ((n != 3 && n != 15) || !supportShown.add(key)) return
         val sm = Msg(null, "support", ""); App.messages.add(sm); adapter.enterMsgs.add(sm); refreshList(); list.toBottom()
     }
@@ -492,7 +514,7 @@ class MainView(private val ctx: Context, private val pf: Platform) : Shell(ctx),
     override fun profile() { close(); openSettings() }
     fun onUpdateState(j: JSONObject) { sidebar.dot.visibility = if (j.optString("state") == "available") VISIBLE else GONE; Settings.listener?.invoke(j) }
     private fun openSettings() {
-        val s = Page("Settings")
+        val s = Page(L("Settings"))
         val pfp = FrameLayout(ctx); val av = AvatarView(ctx); av.set(avatarBmp, App.name); val big = ctx.px(112f)
         pfp.addView(av, FrameLayout.LayoutParams(MATCH, MATCH)); val spin = object : View(ctx) { private val p = Paint(Paint.ANTI_ALIAS_FLAG).apply { style = Paint.Style.STROKE; color = Pal.TEXT; strokeWidth = ctx.fdp(2f) }; private var a: ValueAnimator? = null      // uploading: a ring that waits (pulses), like the website
             override fun onVisibilityAggregated(isVisible: Boolean) { super.onVisibilityAggregated(isVisible); a?.cancel(); a = if (isVisible) Motion.pulse { alpha = it } else null }
@@ -506,24 +528,24 @@ class MainView(private val ctx: Context, private val pf: Platform) : Shell(ctx),
         val setBusy = { b: Boolean -> spin.visibility = if (b) VISIBLE else GONE }
         pfp.setOnClickListener {
             if (App.avatarPath == null) pickAvatar(av, setBusy)
-            else Pop.show(pfp, listOf(MenuItem("Change photo", "camera") { pickAvatar(av, setBusy) }, MenuItem("Remove photo", "trash", kind = "danger") { removeAvatar(av) }), above = false, widthDp = 230, gapDp = 10f, center = true)
+            else Pop.show(pfp, listOf(MenuItem(L("Change photo"), "camera") { pickAvatar(av, setBusy) }, MenuItem(L("Remove photo"), "trash", kind = "danger") { removeAvatar(av) }), above = false, widthDp = 230, gapDp = 10f, center = true)
         }
         s.add(holder, 4f)
-        val lab = LinearLayout(ctx).apply { orientation = LinearLayout.VERTICAL }; lab.addView(text(ctx, "Display name", 13f, Pal.MUTED)); val nm = field(ctx, "", sizeDp = 13f).apply { setText(App.name); filters = arrayOf(android.text.InputFilter.LengthFilter(40)) }; lab.addView(nm, lp(MATCH, WRAP).apply { topMargin = ctx.px(8f) }); s.add(lab)
-        val save = button(ctx, "Save", "primary"); s.add(save)
+        val lab = LinearLayout(ctx).apply { orientation = LinearLayout.VERTICAL }; lab.addView(text(ctx, L("Display name"), 13f, Pal.MUTED)); val nm = field(ctx, "", sizeDp = 13f).apply { setText(App.name); filters = arrayOf(android.text.InputFilter.LengthFilter(40)) }; lab.addView(nm, lp(MATCH, WRAP).apply { topMargin = ctx.px(8f) }); s.add(lab)
+        val save = button(ctx, L("Save"), "primary"); s.add(save)
         save.setOnClickListener {
             val n = nm.text.toString().trim().take(40); if (n.isEmpty()) { nm.requestFocus(); return@setOnClickListener }
             save.isEnabled = false; save.alpha = 0.4f
-            Bg.run({ Api.setName(n) }) { r -> save.isEnabled = true; save.alpha = 1f; if (r.isFailure) Toaster.show("Couldn't save") else { App.name = n; Cache.saveProfile(n, App.avatarPath); paintProfile(); nm.clearFocus(); Toaster.show("Saved") } }
+            Bg.run({ Api.setName(n) }) { r -> save.isEnabled = true; save.alpha = 1f; if (r.isFailure) Toaster.show(L("Couldn't save")) else { App.name = n; Cache.saveProfile(n, App.avatarPath); paintProfile(); nm.clearFocus(); Toaster.show(L("Saved")) } }
         }
         val list = LinearLayout(ctx).apply { orientation = LinearLayout.VERTICAL }
         list.addView(View(ctx).apply { setBackgroundColor(Pal.LINE) }, lp(MATCH, ctx.px(1f))); list.addView(View(ctx), lp(MATCH, ctx.px(8f)))
         fun item(icon: String, label: String, color: Int, tap: () -> Unit) = LinearLayout(ctx).apply { orientation = LinearLayout.HORIZONTAL; gravity = Gravity.CENTER_VERTICAL; setPadding(ctx.px(16f), ctx.px(13f), ctx.px(16f), ctx.px(13f)); isClickable = true; pressFx()
             addView(Ico(ctx, icon, 20, 1.8f, color), LinearLayout.LayoutParams(ctx.px(20f), ctx.px(20f)).apply { rightMargin = ctx.px(12f) }); addView(text(ctx, label, 15f, color)); setOnClickListener { tap() } }
         fun bleed() = lp(MATCH, WRAP).apply { leftMargin = -ctx.px(10f); rightMargin = -ctx.px(10f) }
-        list.addView(item("shield", "Privacy policy", Pal.MUTED) { Dialogs.privacy() }, bleed())
-        list.addView(item("out", "Sign out", Pal.MUTED) { s.close { signOut() } }, bleed())
-        list.addView(item("trash", "Delete account", Pal.DANGER) { s.close { deleteAccount() } }, bleed())
+        list.addView(item("shield", L("Privacy policy"), Pal.MUTED) { Dialogs.privacy() }, bleed())
+        list.addView(item("out", L("Sign out"), Pal.MUTED) { s.close { signOut() } }, bleed())
+        list.addView(item("trash", L("Delete account"), Pal.DANGER) { s.close { deleteAccount() } }, bleed())
         Dialogs.settings(s, pf.version(), { pf.updateState() }, { pf.checkUpdate() }, { pf.installUpdate() }, { pf.notifOn() }, { on -> pf.setNotif(on) })
         s.add(list, 12f)
         s.onClose = { Settings.listener = null }; s.show()
@@ -538,14 +560,14 @@ class MainView(private val ctx: Context, private val pf: Platform) : Shell(ctx),
                 var sample = 1; while (Math.max(o.outWidth, o.outHeight) / sample > 2400) sample *= 2
                 val bmp = BitmapFactory.decodeByteArray(bytes, 0, bytes.size, BitmapFactory.Options().apply { inSampleSize = sample }) ?: throw Exception("Couldn't open that picture.")
                 Triple(bytes, bmp, Pair(gif, sample)) }) { r ->
-                r.onFailure { Toaster.show(it.message ?: "Couldn't open that picture.") }.onSuccess { (bytes, bmp, meta) ->
+                r.onFailure { Toaster.show(it.message ?: L("Couldn't open that picture.")) }.onSuccess { (bytes, bmp, meta) ->
                     Dialogs.crop(bmp, if (meta.first) bytes else null) { c ->
                         if (c == null) return@crop; busy(true)
                         Bg.run({ val gif = meta.first; val path = "${Session.userId}/avatar-${System.currentTimeMillis()}.${if (gif) "gif" else "webp"}"
                             val data: ByteArray = if (gif) { val s = Api.cropGif(android.util.Base64.encodeToString(bytes, android.util.Base64.NO_WRAP), (c.x * meta.second).toDouble(), (c.y * meta.second).toDouble(), (c.size * meta.second).toDouble()); if (s.startsWith("ERR")) throw Exception(s.removePrefix("ERR").trim()); android.util.Base64.decode(s, android.util.Base64.DEFAULT) }
                             else { val out = Bitmap.createBitmap(256, 256, Bitmap.Config.ARGB_8888); Canvas(out).drawBitmap(bmp, android.graphics.Rect(c.x.toInt(), c.y.toInt(), (c.x + c.size).toInt(), (c.y + c.size).toInt()), android.graphics.Rect(0, 0, 256, 256), Paint(Paint.FILTER_BITMAP_FLAG)); val bo = ByteArrayOutputStream(); @Suppress("DEPRECATION") out.compress(Bitmap.CompressFormat.WEBP, 92, bo); bo.toByteArray() }
                             Api.uploadAvatar(path, data, if (gif) "image/gif" else "image/webp"); val old = App.avatarPath; Api.setAvatar(path); if (old != null) Api.removeAvatar(old); path }) { res ->
-                            busy(false); res.onSuccess { p -> App.avatarPath = p; Cache.saveProfile(App.name, p); Avatars.load(p) { b -> avatarBmp = b; av.set(b, App.name); paintProfile() }; Toaster.show("Photo updated") }.onFailure { Toaster.show(it.message?.takeIf { m -> m.length < 90 } ?: "Upload failed. Try another picture.") } }
+                            busy(false); res.onSuccess { p -> App.avatarPath = p; Cache.saveProfile(App.name, p); Avatars.load(p) { b -> avatarBmp = b; av.set(b, App.name); paintProfile() }; Toaster.show(L("Photo updated")) }.onFailure { Toaster.show(it.message?.takeIf { m -> m.length < 90 } ?: L("Upload failed. Try another picture.")) } }
                     }
                 }
             }
@@ -553,13 +575,13 @@ class MainView(private val ctx: Context, private val pf: Platform) : Shell(ctx),
     }
     private fun removeAvatar(av: AvatarView) {
         val old = App.avatarPath ?: return
-        Bg.run({ Api.setAvatar(null); Api.removeAvatar(old) }) { r -> if (r.isFailure) Toaster.show("Couldn't remove photo") else { App.avatarPath = null; avatarBmp = null; Cache.saveProfile(App.name, null); av.set(null, App.name); paintProfile(); Toaster.show("Photo removed") } }
+        Bg.run({ Api.setAvatar(null); Api.removeAvatar(old) }) { r -> if (r.isFailure) Toaster.show(L("Couldn't remove photo")) else { App.avatarPath = null; avatarBmp = null; Cache.saveProfile(App.name, null); av.set(null, App.name); paintProfile(); Toaster.show(L("Photo removed")) } }
     }
     private fun signOut() {
-        Dialogs.passwordGate("Sign out?", "Enter your password to sign out.", "Sign out", false, { pw -> if (Session.verifyPassword(pw)) null else "Wrong password." }) { ok -> if (ok) { Cache.wipeUser(); Session.signOut(); pf.signedOut() } }
+        Dialogs.passwordGate(L("Sign out?"), L("Enter your password to sign out."), L("Sign out"), false, { pw -> if (Session.verifyPassword(pw)) null else L("Wrong password.") }) { ok -> if (ok) { Cache.wipeUser(); Session.signOut(); pf.signedOut() } }
     }
     private fun deleteAccount() {
-        Dialogs.passwordGate("Delete your account?", "Your login, chats, messages and profile picture are deleted forever. Enter your password to confirm.", "Delete account", true, { pw -> val r = Api.deleteAccount(pw); if (r == "OK") null else r.replace(Regex("^ERR\\s*"), "").ifEmpty { "Something went wrong." } }) { ok -> if (ok) { Cache.wipeUser(); Session.wipeLocal(); pf.signedOut(); Toaster.show("Account deleted") } }
+        Dialogs.passwordGate(L("Delete your account?"), L("Your login, chats, messages and profile picture are deleted forever. Enter your password to confirm."), L("Delete account"), true, { pw -> val r = Api.deleteAccount(pw); if (r == "OK") null else r.replace(Regex("^ERR\\s*"), "").ifEmpty { "Something went wrong." } }) { ok -> if (ok) { Cache.wipeUser(); Session.wipeLocal(); pf.signedOut(); Toaster.show("Account deleted") } }
     }
 
     /** back button: close what is open on this screen. Returns true if it did. */

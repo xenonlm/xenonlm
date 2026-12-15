@@ -20,6 +20,12 @@ open(os.path.join(OUT, "sitemap.xml"), "w", encoding="utf-8").write(f'''<?xml ve
   <url><loc>https://xenonlm.com/</loc><lastmod>{DAY}</lastmod></url>
 </urlset>
 ''')
+cfg = json.load(open(os.path.join(SRC, "..", "config", "app-config.json"), encoding="utf-8"))
+if cfg.get("v") != 1 or not isinstance(cfg.get("strings", {}), dict) or not isinstance(cfg.get("flags", {}), dict): sys.exit("bad app-config")
+cfg["serial"] = int(datetime.datetime.now(datetime.timezone.utc).timestamp())
+CP = json.dumps(cfg, ensure_ascii=False, separators=(",", ":"), sort_keys=True)
+if len(CP.encode()) > 60000: sys.exit("app-config too big")
+open(os.path.join(OUT, "app-config.json"), "w", encoding="utf-8").write(CP)
 for dp, _, fs in os.walk(OUT):
     for f in fs:
         if f.endswith((".html", ".js", ".css", ".webmanifest", ".txt")) and "vendor" not in dp:

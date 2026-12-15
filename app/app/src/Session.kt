@@ -58,13 +58,13 @@ object Session {
     private fun friendly(r: Http.Res): String {
         val m = try { JSONObject(r.body).let { it.optString("msg").ifEmpty { it.optString("error_description").ifEmpty { it.optString("message") } } } } catch (_: Throwable) { "" }
         return when {
-            m.contains("Invalid login", true) -> "Wrong email or password."
-            m.contains("already", true) -> "That email already has an account."
-            m.contains("password", true) && m.contains("characters", true) -> "Use a password with at least 6 characters."
-            m.contains("rate", true) || r.code == 429 -> "Too many tries. Wait a minute and try again."
-            m.contains("confirm", true) -> "Check your email to confirm the account, then sign in."
+            m.contains("Invalid login", true) -> L("Wrong email or password.")
+            m.contains("already", true) -> L("That email already has an account.")
+            m.contains("password", true) && m.contains("characters", true) -> L("Use a password with at least 6 characters.")
+            m.contains("rate", true) || r.code == 429 -> L("Too many tries. Wait a minute and try again.")
+            m.contains("confirm", true) -> L("Check your email to confirm the account, then sign in.")
             m.isNotEmpty() -> m.replaceFirstChar { it.uppercase() }
-            else -> "Something went wrong. Try again."
+            else -> L("Something went wrong. Try again.")
         }
     }
 
@@ -73,18 +73,24 @@ object Session {
         val r = try { Http.call("POST", "${Cfg.SUPA}/auth/v1/token?grant_type=password", headers(), jsonOf("email" to email, "password" to password).toString().toByteArray()) } catch (_: Throwable) { throw AuthErr("Can't reach Xenon. Check your connection.") }
         if (r.code != 200) throw AuthErr(friendly(r)); adopt(JSONObject(r.body))
     }
-    fun signUp(email: String, password: String) {
-        val r = try { Http.call("POST", "${Cfg.SUPA}/auth/v1/signup", headers(), jsonOf("email" to email, "password" to password).toString().toByteArray()) } catch (_: Throwable) { throw AuthErr("Can't reach Xenon. Check your connection.") }
+    fun signUp(email: String, password: String, data: JSONObject? = null) {
+        val b = jsonOf("email" to email, "password" to password); if (data != null) b.put("data", data)
+        val r = try { Http.call("POST", "${Cfg.SUPA}/auth/v1/signup", headers(), b.toString().toByteArray()) } catch (_: Throwable) { throw AuthErr("Can't reach Xenon. Check your connection.") }
         if (r.code !in 200..299) throw AuthErr(friendly(r))
-        val j = JSONObject(r.body); if (j.has("access_token")) adopt(j) else throw AuthErr("Check your email to confirm the account, then sign in.")
+        val j = JSONObject(r.body); if (j.has("access_token")) adopt(j) else throw AuthErr(L("Check your email to confirm the account, then sign in."))
+    }
+    /** blocking; true when the server answered, whatever the answer, so nobody can tell which emails have accounts */
+    fun recover(email: String): Boolean {
+        val q = java.net.URLEncoder.encode("${Cfg.SITE}/app", "UTF-8")
+        return try { Http.call("POST", "${Cfg.SUPA}/auth/v1/recover?redirect_to=$q", headers(), jsonOf("email" to email).toString().toByteArray()); true } catch (_: Throwable) { false }
     }
     /** a valid access token, refreshed when it is about to expire; blocking */
     @Synchronized fun token(): String {
-        val a = access; val rf = refresh ?: throw AuthErr("Signed out.")
+        val a = access; val rf = refresh ?: throw AuthErr(L("Signed out."))
         if (a != null && System.currentTimeMillis() / 1000 < expiresAt) return a
         val r = try { Http.call("POST", "${Cfg.SUPA}/auth/v1/token?grant_type=refresh_token", headers(), jsonOf("refresh_token" to rf).toString().toByteArray()) } catch (e: Throwable) { if (a != null) return a; throw e }
-        if (r.code == 400 || r.code == 401) { clear(); throw AuthErr("Your session ended. Sign in again.") }
-        if (r.code != 200) { if (a != null) return a; throw AuthErr("Can't reach Xenon.") }
+        if (r.code == 400 || r.code == 401) { clear(); throw AuthErr(L("Your session ended. Sign in again.")) }
+        if (r.code != 200) { if (a != null) return a; throw AuthErr(L("Can't reach Xenon.")) }
         adopt(JSONObject(r.body)); return access!!
     }
     fun signOut() { val a = access; clear(); if (a != null) Bg.stream { try { Http.call("POST", "${Cfg.SUPA}/auth/v1/logout?scope=local", headers(a)) } catch (_: Throwable) {} } }

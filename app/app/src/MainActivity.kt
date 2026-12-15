@@ -59,8 +59,8 @@ class MainActivity : Activity(), Platform {
     }
     private fun showCrash(text: String) {
         val box = LinearLayout(this); box.orientation = LinearLayout.VERTICAL; box.setBackgroundColor(Pal.BG); box.setPadding(dp(20), dp(48), dp(20), dp(20))
-        val title = TextView(this); title.text = "XenonLM hit a problem"; title.setTextColor(Pal.TEXT); title.textSize = 22f
-        val sub = TextView(this); sub.text = "Please send a screenshot of this to the developer."; sub.setTextColor(Pal.MUTED); sub.textSize = 14f; sub.setPadding(0, dp(6), 0, dp(14))
+        val title = TextView(this); title.text = L("XenonLM hit a problem"); title.setTextColor(Pal.TEXT); title.textSize = 22f
+        val sub = TextView(this); sub.text = L("Please send a screenshot of this to the developer."); sub.setTextColor(Pal.MUTED); sub.textSize = 14f; sub.setPadding(0, dp(6), 0, dp(14))
         val body = TextView(this); body.text = text; body.setTextColor(Pal.TEXT); body.textSize = 10.5f; body.typeface = android.graphics.Typeface.MONOSPACE; body.setTextIsSelectable(true)
         val scroll = android.widget.ScrollView(this); scroll.addView(body)
         val row = LinearLayout(this); row.orientation = LinearLayout.HORIZONTAL; row.gravity = Gravity.CENTER; row.setPadding(0, dp(14), 0, 0)
@@ -68,8 +68,8 @@ class MainActivity : Activity(), Platform {
             val b = Button(this); b.text = label; b.isAllCaps = false; b.stateListAnimator = null; b.setTextColor(if (light) Pal.INK else Pal.TEXT)
             val d = GradientDrawable(); d.setColor(if (light) Pal.TEXT else Pal.S2); d.cornerRadius = dp(12).toFloat(); b.background = d; b.setPadding(dp(24), 0, dp(24), 0); b.setOnClickListener { action() }; return b
         }
-        row.addView(pill("Copy", false) { (getSystemService(CLIPBOARD_SERVICE) as android.content.ClipboardManager).setPrimaryClip(android.content.ClipData.newPlainText("XenonLM error", text)) }, LinearLayout.LayoutParams(0, dp(48), 1f).also { it.setMargins(dp(4), 0, dp(4), 0) })
-        row.addView(pill("Try again", true) { try { crashFile().delete() } catch (e: Throwable) { }; recreate() }, LinearLayout.LayoutParams(0, dp(48), 1f).also { it.setMargins(dp(4), 0, dp(4), 0) })
+        row.addView(pill(L("Copy"), false) { (getSystemService(CLIPBOARD_SERVICE) as android.content.ClipboardManager).setPrimaryClip(android.content.ClipData.newPlainText(L("XenonLM error"), text)) }, LinearLayout.LayoutParams(0, dp(48), 1f).also { it.setMargins(dp(4), 0, dp(4), 0) })
+        row.addView(pill(L("Try again"), true) { try { crashFile().delete() } catch (e: Throwable) { }; recreate() }, LinearLayout.LayoutParams(0, dp(48), 1f).also { it.setMargins(dp(4), 0, dp(4), 0) })
         box.addView(title); box.addView(sub); box.addView(scroll, LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, 0, 1f)); box.addView(row)
         setContentView(box)
     }
@@ -84,8 +84,10 @@ class MainActivity : Activity(), Platform {
         Prefs.drop("sched", "schedN")
     }
     private fun setup() {
+        Remote.init(this); Fonts.init(this)
         edgeToEdgeWindow(); Notifier.ensureChannels(this)
         Prefs.init(this); Cache.init(this); Feedback.init(this); dropSchedule(); Prefs.dropPrefix("temp:"); Session.init(this)
+        Remote.refresh(this); Fonts.fetch(this)
         Back.clear(); Insets.listeners.clear(); Settings.listener = null           // a rebuilt activity starts clean
         root = FrameLayout(this); root.setBackgroundColor(Pal.BG)
         holder = FrameLayout(this); root.addView(holder, FrameLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.MATCH_PARENT))
@@ -114,23 +116,23 @@ class MainActivity : Activity(), Platform {
     }
     private fun showAuth() { main = null; swapTo(AuthScreen(this, this) { showMain() }) }
     private fun showMain() {
-        val v = MainView(this, this); main = v; swapTo(v); v.start()
+        val v = MainView(this, this); main = v; swapTo(v); v.start(); AgeGate.check(this)
         pendingChat?.let { id -> pendingChat = null; v.openChatFromNotification(id) }
     }
     override fun signedOut() {
-        App.chats = ArrayList(); App.chatsLoaded = false; App.chatId = null; App.messages = ArrayList(); App.busy = false; App.generating = false; App.editing = null; App.name = "You"; App.avatarPath = null; Live.clear()
-        if (generating) onGeneratingChanged(false); showAuth()
+        App.chats = ArrayList(); App.chatsLoaded = false; App.chatId = null; App.messages = ArrayList(); App.busy = false; App.generating = false; App.editing = null; App.name = L("You"); App.avatarPath = null; Live.clear()
+        AgeGate.reset(); if (generating) onGeneratingChanged(false); showAuth()
     }
 
     // ------------------------------------------------------------------ Platform: what the screens ask of the phone
     private var saveCb: ((android.net.Uri?) -> Unit)? = null
     override fun saveFile(name: String, mime: String, cb: (android.net.Uri?) -> Unit) {
         saveCb = cb; val i = Intent(Intent.ACTION_CREATE_DOCUMENT).addCategory(Intent.CATEGORY_OPENABLE).setType(mime).putExtra(Intent.EXTRA_TITLE, name)
-        try { startActivityForResult(i, REQ_SAVE) } catch (e: ActivityNotFoundException) { saveCb = null; cb(null); Toaster.show("No app can save files here") }
+        try { startActivityForResult(i, REQ_SAVE) } catch (e: ActivityNotFoundException) { saveCb = null; cb(null); Toaster.show(L("No app can save files here")) }
     }
     override fun pickImage(cb: (Uri?) -> Unit) {
         imageCb = cb; val i = Intent(Intent.ACTION_GET_CONTENT); i.type = "image/*"; i.addCategory(Intent.CATEGORY_OPENABLE)
-        try { startActivityForResult(Intent.createChooser(i, "Choose a photo"), REQ_IMG) } catch (e: ActivityNotFoundException) { imageCb = null; Toaster.show("No app can pick a photo") }
+        try { startActivityForResult(Intent.createChooser(i, L("Choose a photo")), REQ_IMG) } catch (e: ActivityNotFoundException) { imageCb = null; Toaster.show(L("No app can pick a photo")) }
     }
     override fun openUrl(url: String) {
         val u = try { Uri.parse(url) } catch (_: Throwable) { return }
@@ -155,7 +157,7 @@ class MainActivity : Activity(), Platform {
         if (!on || Notifier.canPost(this)) return
         val missing = Build.VERSION.SDK_INT >= 33 && checkSelfPermission(Manifest.permission.POST_NOTIFICATIONS) != PackageManager.PERMISSION_GRANTED
         if (missing && (!prefs.getBoolean("askedNotif", false) || shouldShowRequestPermissionRationale(Manifest.permission.POST_NOTIFICATIONS))) askNotifPermission(true)
-        else try { startActivity(Intent(android.provider.Settings.ACTION_APP_NOTIFICATION_SETTINGS).putExtra(android.provider.Settings.EXTRA_APP_PACKAGE, packageName)) } catch (_: Exception) { Toaster.show("Turn on notifications for Xenon in your phone's settings") }
+        else try { startActivity(Intent(android.provider.Settings.ACTION_APP_NOTIFICATION_SETTINGS).putExtra(android.provider.Settings.EXTRA_APP_PACKAGE, packageName)) } catch (_: Exception) { Toaster.show(L("Turn on notifications for Xenon in your phone's settings")) }
     }
     override fun foreground(): Boolean = inForeground
 
@@ -197,10 +199,10 @@ class MainActivity : Activity(), Platform {
     override fun onPause() { inForeground = false; main?.onPause(); if (generating) startReplyService(); super.onPause() }
     override fun onResume() { super.onResume(); if (!::root.isInitialized) return; inForeground = true; stopReplyService(); main?.onResume(); offerNotif() }
     private fun offerNotif() {
-        if (!prefs.getBoolean("notifMissed", false)) return
+        if (!AgeGate.ok || !prefs.getBoolean("notifMissed", false)) return
         prefs.edit().putBoolean("notifMissed", false).apply()
-        if (prefs.getBoolean("notifOffered", false) || Notifier.canPost(this)) return
-        prefs.edit().putBoolean("notifOffered", true).apply(); root.postDelayed({ if (inForeground) Dialogs.notifOffer { setNotif(true) } }, 700)
+        if (prefs.getBoolean("notifOffered", false) || Notifier.canPost(this) || !Remote.on("notify_offer")) return
+        prefs.edit().putBoolean("notifOffered", true).apply(); root.postDelayed({ if (inForeground && AgeGate.ok) Dialogs.notifOffer { setNotif(true) } }, 700)
     }
 
     companion object { private const val REQ_IMG = 12; private const val REQ_SAVE = 13; private const val REQ_NOTIF = 9 }

@@ -18,10 +18,10 @@ object Notifier {
     fun ensureChannels(ctx: Context) {
         if (Build.VERSION.SDK_INT < 26) return
         val nm = ctx.getSystemService(Context.NOTIFICATION_SERVICE) as NotificationManager
-        val reply = NotificationChannel(CH_REPLY, "Replies", NotificationManager.IMPORTANCE_HIGH)
-        reply.description = "When Xenon finishes a reply while you are away from that chat"
-        val progress = NotificationChannel(CH_PROGRESS, "Xenon is replying", NotificationManager.IMPORTANCE_LOW)
-        progress.description = "Shown while a reply is being written and the app is in the background"
+        val reply = NotificationChannel(CH_REPLY, L("Replies"), NotificationManager.IMPORTANCE_HIGH)
+        reply.description = L("When Xenon finishes a reply while you are away from that chat")
+        val progress = NotificationChannel(CH_PROGRESS, L("Xenon is replying"), NotificationManager.IMPORTANCE_LOW)
+        progress.description = L("Shown while a reply is being written and the app is in the background")
         try { nm.deleteNotificationChannel("scheduled") } catch (_: Throwable) {}
         nm.createNotificationChannel(reply)
         nm.createNotificationChannel(progress)
@@ -52,10 +52,10 @@ object Notifier {
     fun replyDone(ctx: Context, chat: String, title: String, text: String) {
         ensureChannels(ctx)
         val nm = ctx.getSystemService(Context.NOTIFICATION_SERVICE) as NotificationManager
-        val pub = Notification.Builder(ctx, CH_REPLY).setContentTitle("Xenon replied").setContentText("Open the app to read it")
+        val pub = Notification.Builder(ctx, CH_REPLY).setContentTitle(L("Xenon replied")).setContentText(L("Open the app to read it"))
         smallIcon(ctx)?.let { pub.setSmallIcon(it) }
         val b = Notification.Builder(ctx, CH_REPLY)
-            .setContentTitle(title.ifBlank { "Xenon" })
+            .setContentTitle(title.ifBlank { L("Xenon") })
             .setContentText(text)
             .setStyle(Notification.BigTextStyle().bigText(text))
             .setCategory(Notification.CATEGORY_MESSAGE)
@@ -71,7 +71,7 @@ object Notifier {
     fun progress(ctx: Context): Notification {
         ensureChannels(ctx)
         val b = Notification.Builder(ctx, CH_PROGRESS)
-            .setContentTitle("Xenon is replying…")
+            .setContentTitle(L("Xenon is replying…"))
             .setOngoing(true)
             .setCategory(Notification.CATEGORY_PROGRESS)
             .setContentIntent(openApp(ctx, null, 1))

@@ -66,7 +66,7 @@ class FadeBox(ctx: Context) : FrameLayout(ctx) {
 
 /** "Thinking" (live preview) / "Thought for 3 seconds" (folded, tap to open) */
 class ThinkView(ctx: Context) : LinearLayout(ctx) {
-    private val live = text(ctx, "Thinking", 14f, Pal.MUTED)
+    private val live = text(ctx, L("Thinking"), 14f, Pal.MUTED)
     private val plain = text(ctx, "", 14f, Pal.MUTED)
     private val chev = Ico(ctx, "chev", 15, 1.8f, Pal.MUTED)
     private val wrap = FadeBox(ctx)
@@ -106,7 +106,7 @@ class ThinkView(ctx: Context) : LinearLayout(ctx) {
         thinking = isThinking; open = userOpen ?: isThinking
         live.visibility = if (isThinking) VISIBLE else GONE; plain.visibility = if (isThinking) GONE else VISIBLE
         val s = if (secs != null && secs > 0) Math.max(1, Math.round(secs).toInt()) else 0
-        plain.text = if (s > 0) "Thought for $s second${if (s == 1) "" else "s"}" else "Thought process"
+        plain.text = if (s > 0) (if (s == 1) L("Thought for 1 second") else Remote.f("Thought for {n} seconds", "n" to s)) else L("Thought process")
         if (body.text.toString() != think) body.text = think
         apply()
     }
@@ -116,7 +116,7 @@ class ThinkView(ctx: Context) : LinearLayout(ctx) {
 class AnswerView(ctx: Context) : LinearLayout(ctx) {
     private val rows = ArrayList<View>()
     init { orientation = VERTICAL }
-    private fun textView(): CssText = text(context, "", 16f, Pal.TEXT).apply { setPadding(context.px(2f), context.px(2f), context.px(2f), 0); movementMethod = LinkMovementMethod.getInstance() }
+    private fun textView(): CssText = text(context, "", Fonts.replySize(16f), Pal.TEXT).apply { typeface = Fonts.reply(); setPadding(context.px(2f), context.px(2f), context.px(2f), 0); movementMethod = LinkMovementMethod.getInstance() }
     /** a ``` block: header (file icon + name, copy) over the scrolling code; tapping the icon of an HTML page saves it to Downloads (the app has no web view) */
     private class CodeState { var code = ""; var lang = "" }
     private fun codeCard(): FrameLayout {
@@ -124,16 +124,16 @@ class AnswerView(ctx: Context) : LinearLayout(ctx) {
         val st = CodeState(); f.tag = st
         val col = LinearLayout(context).apply { orientation = VERTICAL }
         val head = LinearLayout(context).apply { orientation = HORIZONTAL; gravity = Gravity.CENTER_VERTICAL }
-        val file = actButton(context, "file", "Play") { _, _ -> if (Play.isHtml(st.lang, st.code)) Play.open(context, st.code) else Toaster.show("Only HTML pages can be played") }
+        val file = actButton(context, "file", L("Play")) { _, _ -> if (Play.isHtml(st.lang, st.code)) Play.open(context, st.code) else Toaster.show(L("Only HTML pages can be played")) }
         val name = text(context, "", 13f, Pal.FAINT)
         head.addView(file); head.addView(name, LinearLayout.LayoutParams(0, WRAP, 1f).apply { leftMargin = context.px(4f) })
-        head.addView(actButton(context, "copy", "Copy code") { b, ico ->
+        head.addView(actButton(context, "copy", L("Copy code")) { b, ico ->
             (context.getSystemService(Context.CLIPBOARD_SERVICE) as android.content.ClipboardManager).setPrimaryClip(android.content.ClipData.newPlainText("code", st.code))
             ico.setIcon("check"); ico.tint = Pal.TEXT; b.postDelayed({ ico.setIcon("copy"); ico.tint = Pal.FAINT }, 1400)
         })
         col.addView(head, LinearLayout.LayoutParams(MATCH, WRAP).apply { bottomMargin = context.px(6f) })
         val sc = HorizontalScrollView(context).apply { isHorizontalScrollBarEnabled = false; overScrollMode = OVER_SCROLL_NEVER }
-        sc.addView(text(context, "", 16f, Pal.TEXT).apply { typeface = android.graphics.Typeface.MONOSPACE }); col.addView(sc, LinearLayout.LayoutParams(MATCH, WRAP))
+        sc.addView(text(context, "", Fonts.codeSize(16f), Pal.TEXT).apply { typeface = Fonts.code() }); col.addView(sc, LinearLayout.LayoutParams(MATCH, WRAP))
         f.addView(col, FrameLayout.LayoutParams(MATCH, WRAP)); return f
     }
     private fun fileName(st: CodeState): String = when {
@@ -174,8 +174,8 @@ class UserRow(ctx: Context, private val act: RowActions) : LinearLayout(ctx) {
         val shown = t
         meta.removeAllViews()
         if (m.id != null) {
-            meta.addView(actButton(context, "copy", "Copy") { b, ico -> act.copy(shown) { ico.setIcon("check"); ico.tint = Pal.TEXT; b.postDelayed({ ico.setIcon("copy"); ico.tint = Pal.FAINT }, 1400) } })
-            meta.addView(actButton(context, "edit", "Edit") { _, _ -> act.edit(m) }, LinearLayout.LayoutParams(context.px(32f), context.px(32f)).apply { leftMargin = context.px(2f) })
+            meta.addView(actButton(context, "copy", L("Copy")) { b, ico -> act.copy(shown) { ico.setIcon("check"); ico.tint = Pal.TEXT; b.postDelayed({ ico.setIcon("copy"); ico.tint = Pal.FAINT }, 1400) } })
+            meta.addView(actButton(context, "edit", L("Edit")) { _, _ -> act.edit(m) }, LinearLayout.LayoutParams(context.px(32f), context.px(32f)).apply { leftMargin = context.px(2f) })
         }
     }
 }
@@ -183,7 +183,8 @@ class UserRow(ctx: Context, private val act: RowActions) : LinearLayout(ctx) {
 class AssistRow(ctx: Context, private val act: RowActions) : LinearLayout(ctx) {
     private val think = ThinkView(ctx); private val wait = LinearLayout(ctx); private val dot = Dot(ctx); private val label = text(ctx, "", 14f, Pal.MUTED)
     private val answer = AnswerView(ctx); private val err = text(ctx, "", 16f, Pal.DANGER); private val meta = LinearLayout(ctx)
-    private val note = text(ctx, "Xenon will get things wrong. Check what it says.", 12f, Pal.FAINT).apply { maxLines = 1; ellipsize = TextUtils.TruncateAt.END; setPadding(ctx.px(2f), 0, 0, 0); visibility = GONE }
+    private val note = text(ctx, "", 12f, Pal.FAINT).apply { maxLines = 2; ellipsize = TextUtils.TruncateAt.END; setPadding(ctx.px(2f), 0, 0, 0); visibility = GONE }
+    private var noteSrc = ""
     private var cur: Msg? = null
     val message: Msg? get() = cur
     fun tick() { answer.invalidateText() }
@@ -219,17 +220,25 @@ class AssistRow(ctx: Context, private val act: RowActions) : LinearLayout(ctx) {
         }
         val e = if (live) Live.error else null
         err.visibility = if (e != null) VISIBLE else GONE; if (e != null) err.text = e
-        meta.removeAllViews(); note.visibility = if (isLast && !live) VISIBLE else GONE
-        if (live && e != null) meta.addView(actButton(context, "redo", "Retry") { _, _ -> Live.onRetry?.invoke() })
-        else if (!live) {
-            if (m.tokens != null) meta.addView(text(context, "${if ((m.tps ?: 0.0) > 0.0) "${fmtTps(m.tps!!)} tok/s · " else ""}${m.tokens} ${if (m.tokens == 1) "token" else "tokens"}${if (m.shown != null) " · translated" else ""}", 13f, Pal.FAINT).apply { setPadding(context.px(2f), 0, 0, 0) }, LayoutParams(WRAP, WRAP).apply { rightMargin = context.px(8f) })
-            meta.addView(actButton(context, "copy", "Copy") { b, ico -> act.copy(m.shown ?: Md.answerOf(m.content)) { ico.setIcon("check"); ico.tint = Pal.TEXT; b.postDelayed({ ico.setIcon("copy"); ico.tint = Pal.FAINT }, 1400) } })
-            for (up in listOf(true, false)) {
-                val on = act.rating(m) == (if (up) 1 else -1)
-                meta.addView(actButton(context, if (up) "thumb-up" else "thumb-down", if (up) "Good reply" else "Bad reply") { _, _ -> act.rate(m, up) }.also { b -> (b.getChildAt(0) as Ico).let { if (on) { it.fillMode(true); it.tint = Pal.TEXT; if (m.id != null && m.id == Feedback.justRated) { Feedback.justRated = null; it.post { Motion.pop(it) } } } } }, LinearLayout.LayoutParams(context.px(32f), context.px(32f)).apply { leftMargin = context.px(2f) })
+        meta.removeAllViews()
+        val nt = Remote.conf.note
+        note.visibility = if (nt.on && !live && (isLast || nt.all)) VISIBLE else GONE
+        if (note.visibility == VISIBLE && noteSrc != nt.text) { noteSrc = nt.text; Rich.set(note, L(nt.text)) }
+        if (live && e != null) meta.addView(actButton(context, "redo", L("Retry")) { _, _ -> Live.onRetry?.invoke() })
+        else if (!live) for (a in Remote.actions()) addAct(a, m, isLast)
+    }
+    private fun gap() = LinearLayout.LayoutParams(context.px(32f), context.px(32f)).apply { leftMargin = if (meta.childCount == 0) 0 else context.px(2f) }
+    private fun lbl(a: RAct, d: String) = if (a.label.isNotEmpty()) L(a.label) else L(d)
+    private fun addAct(a: RAct, m: Msg, isLast: Boolean) {
+        when (a.id) {
+            "stats" -> if (m.tokens != null) meta.addView(text(context, "${if ((m.tps ?: 0.0) > 0.0) "${fmtTps(m.tps!!)} tok/s · " else ""}${m.tokens} ${if (m.tokens == 1) "token" else "tokens"}${if (m.shown != null) " · translated" else ""}", 13f, Pal.FAINT).apply { setPadding(context.px(2f), 0, 0, 0) }, LayoutParams(WRAP, WRAP).apply { rightMargin = context.px(8f) })
+            "copy" -> meta.addView(actButton(context, "copy", lbl(a, "Copy")) { b, ico -> act.copy(m.shown ?: Md.answerOf(m.content)) { ico.setIcon("check"); ico.tint = Pal.TEXT; b.postDelayed({ ico.setIcon("copy"); ico.tint = Pal.FAINT }, 1400) } }, gap())
+            "up", "down" -> if (Remote.on("rating")) {
+                val up = a.id == "up"; val on = act.rating(m) == (if (up) 1 else -1)
+                meta.addView(actButton(context, if (up) "thumb-up" else "thumb-down", lbl(a, if (up) "Good reply" else "Bad reply")) { _, _ -> act.rate(m, up) }.also { b -> (b.getChildAt(0) as Ico).let { if (on) { it.fillMode(true); it.tint = Pal.TEXT; if (m.id != null && m.id == Feedback.justRated) { Feedback.justRated = null; it.post { Motion.pop(it) } } } } }, gap())
             }
-            if (isLast) meta.addView(actButton(context, "redo", "Regenerate") { _, _ -> act.regenerate() }, LinearLayout.LayoutParams(context.px(32f), context.px(32f)).apply { leftMargin = context.px(2f) })
-            Play.htmlOf(m.content)?.let { page -> meta.addView(android.view.View(context), LinearLayout.LayoutParams(0, 1, 1f)); meta.addView(actButton(context, "download", "Download page") { _, _ -> Play.save(context, page) }) }
+            "redo" -> if (isLast) meta.addView(actButton(context, "redo", lbl(a, "Regenerate")) { _, _ -> act.regenerate() }, gap())
+            "download" -> Play.htmlOf(m.content)?.let { page -> meta.addView(android.view.View(context), LinearLayout.LayoutParams(0, 1, 1f)); meta.addView(actButton(context, "download", lbl(a, "Download page")) { _, _ -> Play.save(context, page) }) }
         }
     }
     private fun fmtTps(d: Double): String = if (d == Math.rint(d)) d.toInt().toString() else String.format(java.util.Locale.US, "%.1f", d)
@@ -241,10 +250,10 @@ class SupportRow(ctx: Context, act: RowActions) : FrameLayout(ctx) {
     init {
         setPadding(0, ctx.px(10f), 0, 0)
         card.orientation = LinearLayout.VERTICAL; card.background = box(Pal.S1, 18f, ctx, Pal.LINE); card.setPadding(ctx.px(17f), ctx.px(15f), ctx.px(17f), ctx.px(15f))
-        card.addView(text(ctx, "Xenon is a one-person project running on free compute. Any support helps it grow.", 14f, Pal.MUTED, lh = 1.45f))
+        card.addView(text(ctx, L("Xenon is a one-person project running on free compute. Any support helps it grow."), 14f, Pal.MUTED, lh = 1.45f))
         val row = LinearLayout(ctx).apply { orientation = LinearLayout.HORIZONTAL; gravity = Gravity.CENTER_VERTICAL }
-        val yes = button(ctx, "Support Xenon", "primary", small = true); yes.setOnClickListener { act.supportOpen() }
-        val no = button(ctx, "Not now", "text", small = true); no.setOnClickListener { act.supportDismiss() }
+        val yes = button(ctx, L("Support Xenon"), "primary", small = true); yes.setOnClickListener { act.supportOpen() }
+        val no = button(ctx, L("Not now"), "text", small = true); no.setOnClickListener { act.supportDismiss() }
         row.addView(yes, LinearLayout.LayoutParams(WRAP, WRAP)); row.addView(no, LinearLayout.LayoutParams(WRAP, WRAP).apply { leftMargin = ctx.px(6f) })
         card.addView(row, LinearLayout.LayoutParams(WRAP, WRAP).apply { topMargin = ctx.px(10f) })
         addView(card, LayoutParams(MATCH, WRAP))
@@ -260,7 +269,7 @@ class HelpRow(ctx: Context, private val act: RowActions) : LinearLayout(ctx) {
     }
     fun bind(m: Msg) {
         body.text = m.content; meta.removeAllViews()
-        meta.addView(actButton(context, "copy", "Copy") { b, ico -> act.copy(m.content) { ico.setIcon("check"); ico.tint = Pal.TEXT; b.postDelayed({ ico.setIcon("copy"); ico.tint = Pal.FAINT }, 1400) } })
+        meta.addView(actButton(context, "copy", L("Copy")) { b, ico -> act.copy(m.content) { ico.setIcon("check"); ico.tint = Pal.TEXT; b.postDelayed({ ico.setIcon("copy"); ico.tint = Pal.FAINT }, 1400) } })
     }
 }
 

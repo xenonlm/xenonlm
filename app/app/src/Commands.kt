@@ -6,14 +6,19 @@ import android.view.View
 import android.widget.LinearLayout
 import java.util.Locale
 
-class Cmd(val name: String, val hint: String)
+class Cmd(val name: String, val hint: String, val action: String = name, val text: String = "")
 
 object Commands {
-    val all = listOf(
+    private val builtIn = listOf(
         Cmd("export", "Save this chat as a JSONL file"),
         Cmd("clear", "Remove every message in this chat"),
         Cmd("help", "Show what each command does"))
-    fun helpText(): String = "Type / at the start of a message to use one.\n\n" + all.filter { it.name != "help" }.joinToString("\n") { "/" + it.name + ": " + it.hint }
+    val all: List<Cmd> get() {
+        if (!Remote.on("commands")) return emptyList()
+        val r = Remote.conf.commands ?: return builtIn.map { Cmd(it.name, L(it.hint), it.action, it.text) }
+        return r.map { Cmd(it.name, it.hint, it.action, it.text) }
+    }
+    fun helpText(): String = L("Type / at the start of a message to use one.\n\n") + all.filter { it.action != "help" }.joinToString("\n") { "/" + it.name + ": " + it.hint }
 
     fun parse(t: String): Pair<Cmd, String>? {
         if (!t.startsWith("/")) return null

@@ -60,10 +60,10 @@ object Tr {
         if (s == null || t == null || text.isBlank()) return cb(null)
         try {
             val c = translators.getOrPut("$s>$t") { Translation.getClient(TranslatorOptions.Builder().setSourceLanguage(s).setTargetLanguage(t).build()) }
-            val slow = Runnable { Toaster.show("Getting the translation ready (one time)…") }; main.postDelayed(slow, 1500)
+            val slow = Runnable { Toaster.show(L("Getting the translation ready (one time)…")) }; main.postDelayed(slow, 1500)
             c.downloadModelIfNeeded(DownloadConditions.Builder().build())
                 .addOnSuccessListener { c.translate(text).addOnSuccessListener { main.removeCallbacks(slow); cb(it) }.addOnFailureListener { main.removeCallbacks(slow); cb(null) } }
-                .addOnFailureListener { main.removeCallbacks(slow); Toaster.show("Couldn't get the translation. Check your connection."); cb(null) }
+                .addOnFailureListener { main.removeCallbacks(slow); Toaster.show(L("Couldn't get the translation. Check your connection.")); cb(null) }
         } catch (_: Throwable) { cb(null) }
     }
     fun toEnglish(text: String, lang: String, cb: (String?) -> Unit) { enCache["$lang|$text"]?.let { return cb(it) }; translate(text, lang, "en") { r -> if (r != null) enCache["$lang|$text"] = r; cb(r) } }

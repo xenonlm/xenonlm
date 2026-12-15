@@ -271,9 +271,10 @@ class Sheet(private val widthDp: Int = 420, private val bottom: Boolean = false)
     private val scrim = View(ctx).apply { setBackgroundColor(Pal.SCRIM) }
     private val scroller = android.widget.ScrollView(ctx).apply { isVerticalScrollBarEnabled = false; overScrollMode = View.OVER_SCROLL_NEVER; isFillViewport = false }
     var onClose: (() -> Unit)? = null
+    var locked = false
     private var closing = false; private var shown = false
     private val insetsCb: () -> Unit = { pad() }
-    private val backCb: () -> Unit = { close() }
+    private val backCb: () -> Unit = { if (!locked) close() }
     private fun pad() { inner.setPadding(Insets.left, Insets.top, Insets.right, Insets.bottomOrIme); (scroller.layoutParams as? FrameLayout.LayoutParams)?.let { if (bottom) it.bottomMargin = ctx.px(10f) } }
     /** blocks are spaced like the website's grid: a 16 gap between them, plus each block's own margins (mt / mb in dp) */
     fun add(v: View, mt: Float = 0f, mb: Float = 0f, bleed: Float = 0f): View { card.addView(v, lp(MATCH, WRAP).apply { topMargin = ctx.px((if (card.childCount == 0) 0f else 16f) + mt); bottomMargin = ctx.px(mb); if (bleed != 0f) { leftMargin = -ctx.px(bleed); rightMargin = -ctx.px(bleed) } }); return v }
@@ -287,7 +288,7 @@ class Sheet(private val widthDp: Int = 420, private val bottom: Boolean = false)
     fun show(): Sheet {
         if (shown) return this; shown = true
         layer.isClickable = true; layer.addView(scrim, FrameLayout.LayoutParams(MATCH, MATCH))
-        scrim.setOnClickListener { close() }
+        scrim.setOnClickListener { if (!locked) close() }
         scroller.addView(card, FrameLayout.LayoutParams(MATCH, WRAP))
         val w = if (bottom) Math.min(ctx.px(420f), Host.root.width - ctx.px(20f)) else Math.min(ctx.px(widthDp.toFloat()), Host.root.width - ctx.px(38f))
         inner.addView(scroller, FrameLayout.LayoutParams(w, WRAP, if (bottom) Gravity.BOTTOM or Gravity.CENTER_HORIZONTAL else Gravity.CENTER)); layer.addView(inner, FrameLayout.LayoutParams(MATCH, MATCH))
@@ -323,7 +324,7 @@ class Page(title: String, private val scroll: Boolean = true) {
     private val backCb: () -> Unit = { close() }
     private val insetsCb: () -> Unit = { pad() }
     init {
-        val back = roundIcon(ctx, "back", 40, 20, Pal.MUTED, Color.TRANSPARENT); back.contentDescription = "Back"; back.setOnClickListener { close() }
+        val back = roundIcon(ctx, "back", 40, 20, Pal.MUTED, Color.TRANSPARENT); back.contentDescription = L("Back"); back.setOnClickListener { close() }
         bar.addView(back, LinearLayout.LayoutParams(ctx.px(40f), ctx.px(40f)))
         bar.addView(text(ctx, title, 15f, Pal.TEXT, weight = 600).apply { gravity = Gravity.CENTER; maxLines = 1; ellipsize = android.text.TextUtils.TruncateAt.END }, LinearLayout.LayoutParams(0, WRAP, 1f).apply { leftMargin = ctx.px(4f); rightMargin = ctx.px(4f) })
         bar.addView(right, LinearLayout.LayoutParams(ctx.px(40f), ctx.px(40f)))

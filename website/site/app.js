@@ -4,6 +4,82 @@ const { createClient } = window.supabase;
 const setVV = () => document.documentElement.style.setProperty("--vvh", Math.round(window.visualViewport?.height || innerHeight) + "px");
 setVV(); window.visualViewport?.addEventListener("resize", setVV); addEventListener("resize", setVV); addEventListener("orientationchange", () => setTimeout(setVV, 250)); document.addEventListener("visibilitychange", setVV);
 
+const ACT_IDS = ["stats", "copy", "up", "down", "redo", "download"];
+const MD0 = { bold: true, italic: true, code: true, blocks: true, sources: true, boldColor: "text", italicColor: "text", codeColor: "text", linkColor: "faint", codeSize: 0.92 };
+const NOTE0 = { on: true, text: "Xenon will get things wrong. Check what it says.", all: false };
+const AGE0 = { on: true, min: 18, text: "I'm {age} or older" };
+const RC = { s: {}, f: {}, b: null, serial: 0, acts: null, note: NOTE0, md: MD0, fonts: {}, age: AGE0 };
+const rcBad = (t, max) => typeof t !== "string" || !t.trim() || t.length > max || /[\u0000-\u0009\u000b-\u001f\u007f\u202a-\u202e\u2066-\u2069]/.test(t);
+const rcHoles = (t) => (t.match(/\{[a-z]{1,12}\}/g) || []).sort().join();
+function rcRead(p) {
+  const c = JSON.parse(p); if (!c || c.v !== 1 || !(c.serial > 0)) return null;
+  const s = {}, f = {};
+  for (const [k, v] of Object.entries(c.strings || {})) if (!rcBad(k, 400) && !rcBad(v, 600) && rcHoles(k) === rcHoles(v)) s[k] = v;
+  for (const [k, v] of Object.entries(c.flags || {})) if (/^[a-z_]{1,32}$/.test(k) && v && typeof v.on === "boolean") f[k] = v.on;
+  const b = c.banner && /^[a-z0-9-]{1,32}$/.test(c.banner.id || "") && !rcBad(c.banner.text, 300) && (!c.banner.url || /^https:\/\/(www\.)?(xenonlm\.com|ko-fi\.com)(\/[^\s"<>\\]*)?$/.test(c.banner.url)) ? c.banner : null;
+  let acts = null;
+  if (Array.isArray(c.reply?.actions)) { acts = []; for (const a of c.reply.actions.slice(0, 12)) { if (!a || !ACT_IDS.includes(a.id) || acts.some((x) => x.id === a.id) || a.on === false || (a.label && rcBad(a.label, 40))) continue; acts.push({ id: a.id, label: a.label || "" }); } }
+  const n = c.reply?.note; const note = n && (n.text === undefined || !rcBad(n.text, 300)) ? { on: typeof n.on === "boolean" ? n.on : true, text: n.text || NOTE0.text, all: n.where === "all" } : NOTE0;
+  const md = { ...MD0 }, m = c.md || {}, st = m.styles || {}, cols = ["text", "muted", "faint"];
+  for (const k of ["bold", "italic", "code", "blocks", "sources"]) if (typeof m[k] === "boolean") md[k] = m[k];
+  for (const k of ["bold", "italic", "code", "link"]) if (cols.includes(st[k]?.color)) md[k + "Color"] = st[k].color;
+  if (typeof st.code?.size === "number" && st.code.size >= 0.8 && st.code.size <= 1.2) md.codeSize = st.code.size;
+  const fonts = {};
+  for (const r of ["reply", "ui", "code"]) { const x = c.fonts?.[r]; if (!x || !/^[A-Za-z0-9][A-Za-z0-9 -]{0,39}$/.test(x.family || "")) continue; const lo = r === "code" ? 11 : 13, hi = r === "code" ? 18 : 20; fonts[r] = { family: x.family, size: r !== "ui" && typeof x.size === "number" && x.size >= lo && x.size <= hi ? x.size : 0 }; }
+  const a = c.age; const age = a && Number.isInteger(a.min ?? 18) && (a.min ?? 18) >= 13 && (a.min ?? 18) <= 21 && (a.text === undefined || !rcBad(a.text, 120)) ? { on: typeof a.on === "boolean" ? a.on : true, min: a.min ?? 18, text: a.text || AGE0.text } : AGE0;
+  return { s, f, b, serial: c.serial, acts, note, md, fonts, age };
+}
+const RICH = /\*\*([^*\n]{1,300})\*\*|(^|[^\w*])\*([^\s*](?:[^*\n]{0,298}[^\s*])?)\*(?![\w*])|\[([^\]\n]{1,80})\]\(([^)\s]{1,300})\)/g;
+const SAFE_URL = /^https:\/\/(www\.)?(xenonlm\.com|ko-fi\.com)(\/[^\s"<>\\]*)?$/;
+function rich(t) {
+  const f = document.createDocumentFragment(); let last = 0;
+  const add = (tag, txt) => { const e = document.createElement(tag); e.textContent = txt; f.append(e); return e; };
+  for (const m of t.matchAll(RICH)) {
+    let at = m.index; if (m[2] !== undefined) at += m[2].length;
+    if (at > last) f.append(t.slice(last, at));
+    if (m[1] !== undefined) add("strong", m[1]);
+    else if (m[3] !== undefined) add("em", m[3]);
+    else if (SAFE_URL.test(m[5])) { const e = add("a", m[4]); e.href = m[5]; e.target = "_blank"; e.rel = "noopener noreferrer"; }
+    else f.append(m[4]);
+    last = m.index + m[0].length;
+  }
+  if (last < t.length) f.append(t.slice(last));
+  return f;
+}
+function rcStyle() {
+  const d = document.documentElement.style, F = RC.fonts, md = RC.md, q = (n) => `"${n}"`;
+  F.ui ? d.setProperty("--f-ui", q(F.ui.family)) : d.removeProperty("--f-ui");
+  F.reply ? d.setProperty("--f-reply", q(F.reply.family)) : d.removeProperty("--f-reply");
+  F.reply?.size ? d.setProperty("--s-reply", F.reply.size + "px") : d.removeProperty("--s-reply");
+  F.code ? d.setProperty("--f-code", q(F.code.family)) : d.removeProperty("--f-code");
+  d.setProperty("--s-code", md.codeSize + "em"); d.setProperty("--link-line", `var(--${md.linkColor})`);
+}
+try { const c = rcRead(localStorage.getItem("rc") || "null"); if (c) Object.assign(RC, c); } catch {}
+const L = (t) => (Object.prototype.hasOwnProperty.call(RC.s, t) ? RC.s[t] : t);
+const on = (n, d = true) => (typeof RC.f[n] === "boolean" ? RC.f[n] : d);
+function rcPaint(root = document.body) {
+  if (!Object.keys(RC.s).length) return;
+  const w = document.createTreeWalker(root, NodeFilter.SHOW_TEXT); const hit = [];
+  while (w.nextNode()) { const n = w.currentNode, t = n.nodeValue.trim(); if (t && Object.prototype.hasOwnProperty.call(RC.s, t) && !n.parentElement.closest(".msg-body,.bubble,#messages,#chat-list")) hit.push([n, t]); }
+  for (const [n, t] of hit) n.nodeValue = n.nodeValue.replace(t, RC.s[t]);
+  for (const a of ["placeholder", "aria-label", "title"]) root.querySelectorAll(`[${a}]`).forEach((e) => { const v = e.getAttribute(a); if (Object.prototype.hasOwnProperty.call(RC.s, v)) e.setAttribute(a, RC.s[v]); });
+}
+function rcNotice() {
+  const n = $("notice"); if (!n) return; const b = RC.b;
+  if (!b || localStorage.getItem("banner_seen") === b.id) { n.hidden = true; return; }
+  $("notice-text").replaceChildren(rich(b.text)); const a = $("notice-open"); a.hidden = !b.url; if (b.url) a.href = b.url;
+  n.hidden = false;
+}
+async function rcLoad() {
+  try {
+    const r = await fetch("/app-config.json", { cache: "no-cache" }); if (!r.ok) return;
+    const t = await r.text(); if (t.length > 65536) return;
+    const c = rcRead(t); if (!c || c.serial < RC.serial) return;
+    localStorage.setItem("rc", t); Object.assign(RC, c); rcPaint(); rcFlags(); rcNotice(); rcStyle();
+  } catch {}
+}
+function rcFlags() { const w = $("m-web"); if (w) w.hidden = !on("web_search"); const g = $("auth-forgot"); if (g) g.hidden = !!state.signUp || !on("forgot_password", false); }
+
 const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
 // every database/login call gets a time limit (so nothing hangs for a minute in silence) and reads retry once
 async function tfetch(url, opts = {}) {
@@ -19,6 +95,8 @@ async function tfetch(url, opts = {}) {
   }
 }
 const SB_URL = "%%SUPABASE_URL%%", SB_KEY = "%%SUPABASE_KEY%%";
+const LINK_ERR = /(^|[#&])error_code=/.test(location.hash) ? (/otp_expired/.test(location.hash) ? "That link has expired. Ask for a new one." : "That link didn't work. Ask for a new one.") : "";
+if (LINK_ERR) history.replaceState(null, "", location.pathname + location.search);
 const sb = createClient(SB_URL, SB_KEY, { global: { fetch: tfetch } });
 const $ = (id) => document.getElementById(id);
 const MAX_GIF_BYTES = 15 * 1024 * 1024, PFP_SIZE = 256;
@@ -38,7 +116,7 @@ const api = (space = "https://haythamuwu-nano.hf.space") => (grPs[space] ||= imp
 function store(key, val) { try { if (val === undefined) return JSON.parse(localStorage.getItem(key)); localStorage.setItem(key, JSON.stringify(val)); } catch { return null; } }
 const settings = () => DEFAULTS;
 function toast(msg) {
-  const t = $("toast"); t.textContent = msg;
+  const t = $("toast"); t.textContent = L(msg);
   const dock = document.querySelector(".dock"); if (dock && !$("app").hidden) t.style.bottom = Math.round(innerHeight - dock.getBoundingClientRect().top + 16) + "px";      // always a clear gap above the message box, whatever its height
   try { if (t.matches(":popover-open")) t.hidePopover(); t.showPopover(); } catch { t.hidden = false; }
   clearTimeout(toast.t); toast.t = setTimeout(() => { try { t.hidePopover(); } catch { t.hidden = true; } }, 2200);
@@ -57,7 +135,17 @@ function friendly(err) {
 }
 const esc = (s) => s.replace(/[&<>"']/g, (c) => ({ "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;", "'": "&#39;" })[c]);
 const isHtmlBlock = (lang, c) => /^(html?|xhtml)$/i.test(lang) || (!lang && /^\s*(<!doctype html|<html[\s>])/i.test(c.replace(/&lt;/g, "<")));   // blocks that can be previewed
-const format = (t) => esc(t).replace(/```([\w+-]*)\n?([\s\S]*?)(?:```|$)/g, (_, lang, c) => `<div class="codeblock"><div class="cb-head"><span class="cb-lang">${lang || "code"}</span><span class="cb-tools">${isHtmlBlock(lang, c) ? '<button type="button" class="cb-btn cb-prev" aria-label="Preview" title="Preview"><svg><use href="#i-file"/></svg></button>' : ""}<button type="button" class="cb-btn cb-copy" aria-label="Copy" title="Copy"><svg><use href="#i-copy"/></svg></button></span></div><pre><code>${c}</code></pre></div>`).replace(/`([^`\n]+)`/g, "<code>$1</code>").replace(/\*\*([^*\n]+)\*\*/g, "<strong>$1</strong>");
+const CB = (_, lang, c) => `<div class="codeblock"><div class="cb-head"><span class="cb-lang">${lang || "code"}</span><span class="cb-tools">${isHtmlBlock(lang, c) ? '<button type="button" class="cb-btn cb-prev" aria-label="Preview" title="Preview"><svg><use href="#i-file"/></svg></button>' : ""}<button type="button" class="cb-btn cb-copy" aria-label="Copy" title="Copy"><svg><use href="#i-copy"/></svg></button></span></div><pre><code>${c}</code></pre></div>`;
+const tint = (c) => (c === "text" ? "" : ` class="c-${c}"`);
+const format = (t) => {
+  const r = RC.md, keep = [], hold = (h) => "\u0000" + (keep.push(h) - 1) + "\u0000";
+  let h = esc(t);
+  if (r.blocks) h = h.replace(/```([\w+-]*)\n?([\s\S]*?)(?:```|$)/g, (...a) => hold(CB(...a)));
+  if (r.code) h = h.replace(/`([^`\n]+)`/g, (_, c) => hold(`<code${tint(r.codeColor)}>${c}</code>`));
+  if (r.bold) h = h.replace(/\*\*([^*\n]+)\*\*/g, (_, c) => `<strong${tint(r.boldColor)}>${c}</strong>`);
+  if (r.italic) h = h.replace(/(^|[^\w*])\*([^\s*](?:[^*\n]{0,398}[^\s*])?)\*(?![\w*])/g, (_, a, c) => `${a}<em${tint(r.italicColor)}>${c}</em>`);
+  return keep.length ? h.replace(/\u0000(\d+)\u0000/g, (_, i) => keep[+i]) : h;
+};
 const V1_REASON = /^(Let me |I split |I need |I compare |First, |The numbers |One of those |Distance |Each |Multiplication |Brackets |Division |\d+% |You told me |That is not right|\d+ x \d+|In the ones place)/;
 function splitThink(t, live) {
   const m = t.match(/^\s*<think>([\s\S]*?)(<\/think>|$)([\s\S]*)$/);
@@ -100,7 +188,7 @@ function renderAssistant(el, text, live, secs, search) {
 }
 // "Sources: a.com, b.com": the domain names themselves are the links (the server already checked every link; unchecked old ones are checked on click)
 function linkSources(html, search) {
-  const list = sourceList(search); if (!list.length) return html;
+  const list = RC.md.sources ? sourceList(search) : []; if (!list.length) return html;
   return html.replace(/(^|\n)(Sources?:\s*)([^\n]+)$/i, (m, a, b, c) => a + b + c.replace(/[A-Za-z0-9.-]+\.[A-Za-z]{2,}/g, (d) => { const i = list.findIndex((r) => r.domain.toLowerCase() === d.toLowerCase()); return i < 0 ? d : `<a class="src" href="#" data-i="${i}">${d}</a>`; }));
 }
 const sourceList = (search) => (search?.results || []).filter((r) => (search.sources || []).includes(r.domain));
@@ -139,7 +227,7 @@ function monogram(name) {
 }
 const avatarUrl = (p) => (p ? sb.storage.from("avatars").getPublicUrl(p).data.publicUrl : monogram(state.profile?.display_name));
 async function token() { const { data } = await sb.auth.getSession(); return data.session?.access_token; }
-function actBtn(name, label, fn) { const b = document.createElement("button"); b.type = "button"; b.className = "act"; b.title = label; b.setAttribute("aria-label", label); b.innerHTML = icon(name); b.onclick = fn; return b; }
+function actBtn(name, label, fn) { const b = document.createElement("button"); b.type = "button"; b.className = "act"; b.dataset.act = name; label = L(label); b.title = label; b.setAttribute("aria-label", label); b.innerHTML = icon(name); b.onclick = fn; return b; }
 function closeMenus() { $("row-menu").hidden = true; $("plus-menu").hidden = true; $("model-menu").hidden = true; $("model-btn").setAttribute("aria-expanded", "false"); $("plus").setAttribute("aria-expanded", "false"); document.querySelectorAll(".more[aria-expanded=true]").forEach((b) => b.setAttribute("aria-expanded", "false")); }
 document.addEventListener("click", (e) => { if (!e.target.closest(".menu, .more, .plus-wrap, .model-wrap")) closeMenus(); if (!e.target.closest("#pfp-menu, #pfp-pick")) $("pfp-menu").hidden = true; });
 document.addEventListener("keydown", (e) => { if (e.key === "Escape") { closeMenus(); closeSide(); } });
@@ -188,20 +276,40 @@ let spotT = 0;
 
 // ---------------------------------------------------------------- auth
 $("auth-toggle").onclick = () => {
-  state.signUp = !state.signUp;
+  state.signUp = !state.signUp; $("auth-adult").hidden = !(state.signUp && RC.age.on); $("auth-adult-text").textContent = ageLabel();
   $("auth-submit").textContent = state.signUp ? "Create account" : "Sign in";
   $("auth-toggle").textContent = state.signUp ? "I have an account" : "Create an account";
   $("auth-pass").autocomplete = state.signUp ? "new-password" : "current-password";
-  $("auth-error").textContent = "";
+  $("auth-error").textContent = ""; $("auth-note").textContent = ""; rcFlags();
 };
+const EMAIL_RE = /^[^\s@]{1,64}@[^\s@]{1,190}\.[^\s@]{2,63}$/, FORGOT_GAP = 60000;
+$("auth-forgot").onclick = async () => {
+  if (!on("forgot_password", false)) return;
+  const email = $("auth-email").value.trim(); $("auth-error").textContent = ""; $("auth-note").textContent = "";
+  if (!EMAIL_RE.test(email)) { $("auth-error").textContent = "Enter your email first."; $("auth-email").focus(); return; }
+  const wait = Math.ceil((+(localStorage.getItem("forgot_at") || 0) + FORGOT_GAP - Date.now()) / 1000);
+  if (wait > 0 && wait <= 60) { $("auth-note").textContent = "A link was just sent. You can ask again in " + wait + "s."; return; }
+  $("auth-forgot").disabled = true;
+  try {
+    const { error } = await sb.auth.resetPasswordForEmail(email, { redirectTo: location.origin + "/app" });
+    if (error && (error.status === 0 || /fetch|network/i.test(error.message || ""))) throw error;
+    localStorage.setItem("forgot_at", String(Date.now()));
+    $("auth-note").textContent = "If an account exists for that email, we sent a link to reset the password.";
+  } catch (e) { $("auth-error").textContent = "Can't reach Xenon. Check your connection."; }
+  setTimeout(() => ($("auth-forgot").disabled = false), 1500);
+};
+if (LINK_ERR) $("auth-error").textContent = LINK_ERR;
 $("auth-form").onsubmit = async (e) => {
   e.preventDefault(); $("auth-error").textContent = ""; $("auth-submit").disabled = true;
   const email = $("auth-email").value.trim(), password = $("auth-pass").value;
-  const { error } = state.signUp ? await sb.auth.signUp({ email, password }) : await sb.auth.signInWithPassword({ email, password });
+  if (state.signUp && RC.age.on) {
+    if (!$("auth-adult-box").checked) { $("auth-submit").disabled = false; $("auth-error").textContent = L("You need to be {age} or older to use XenonLM.").replace("{age}", RC.age.min); return; }
+  }
+  const { error } = state.signUp ? await sb.auth.signUp({ email, password, options: RC.age.on ? { data: ageMeta() } : undefined }) : await sb.auth.signInWithPassword({ email, password });
   $("auth-submit").disabled = false; if (error) $("auth-error").textContent = error.message;
 };
 function storedUser() { try { for (const k of Object.keys(localStorage)) if (/^sb-.*-auth-token$/.test(k)) { const u = JSON.parse(localStorage.getItem(k))?.user; if (u?.id) return u; } } catch {} return null; }
-sb.auth.onAuthStateChange((ev, session) => setTimeout(() => { if (session) enter(session.user); else if (ev === "SIGNED_OUT" || !storedUser()) leave(); }, 0));      // a failed refresh while offline keeps you in the app
+sb.auth.onAuthStateChange((ev, session) => setTimeout(() => { if (ev === "PASSWORD_RECOVERY" && session) { RESET.on = true; setTimeout(resetAsk, 0); } if (session) enter(session.user); else if (ev === "SIGNED_OUT" || !storedUser()) leave(); }, 0));      // a failed refresh while offline keeps you in the app
 async function enter(user) {
   if (state.user?.id === user.id) return;
   state.user = user; $("auth").hidden = true; $("app").hidden = false; $("splash").hidden = true;
@@ -212,11 +320,66 @@ async function enter(user) {
   const spot = store(ck("spot"));
   if (!BOOT_IDLE && spot?.chatId && (cc || []).some((c) => c.id === spot.chatId)) openChat(spot.chatId, spot); else newChat();
   touch(true);
-  loadProfile();
+  loadProfile(); ageCheck();
   const ok = await loadChats(); netBanner(ok ? "" : offlineMsg());
   if (ok && state.chatId && !state.chats.some((c) => c.id === state.chatId)) newChat();
 }
-function leave() { clearTimeout(retryT); $("net-banner").hidden = true; state.user = null; state.chats = []; state.chatsLoaded = false; state.chatId = null; $("app").hidden = true; $("auth").hidden = false; $("splash").hidden = true; }
+const AGE = { ok: false, busy: false };
+const ageLabel = () => L(RC.age.text).replace("{age}", RC.age.min);
+const ageMark = () => { let h = 0; for (const ch of state.user?.id || "") h = (h * 31 + ch.charCodeAt(0)) | 0; return RC.age.min + ":" + (h >>> 0).toString(16); };
+const ageMeta = () => ({ age_confirmed: true, age_min: RC.age.min, age_confirmed_at: new Date().toISOString() });
+async function ageCheck() {
+  if (!RC.age.on || !state.user) { AGE.ok = true; return; }
+  if (localStorage.getItem("age_ok") === ageMark()) { AGE.ok = true; return; }
+  if (AGE.busy) return; AGE.busy = true; AGE.ok = false;
+  try {
+    const { data, error } = await sb.auth.getUser();
+    if (error) { toast(friendly(error)); return; }
+    const m = data?.user?.user_metadata || {};
+    if (m.age_confirmed === true && (+m.age_min || 0) >= RC.age.min) { AGE.ok = true; localStorage.setItem("age_ok", ageMark()); return; }
+    if (!AGE.ok) ageAsk();
+  } finally { AGE.busy = false; }
+}
+async function ageSave() {
+  const { error } = await sb.auth.updateUser({ data: ageMeta() });
+  if (error) return false;
+  AGE.ok = true; localStorage.setItem("age_ok", ageMark()); return true;
+}
+function ageAsk() {
+  const dlg = $("age-dlg"); if (dlg.open || RESET.on) return;
+  $("age-text").textContent = L("XenonLM is for people aged {age} and over.").replace("{age}", RC.age.min);
+  $("age-label").textContent = ageLabel(); $("age-box").checked = false; $("age-yes").disabled = true; $("age-error").textContent = "";
+  dlg.showModal();
+}
+$("age-dlg").oncancel = (e) => e.preventDefault();
+$("age-dlg").onclose = () => { if (!AGE.ok && !AGE.out && state.user) setTimeout(ageAsk, 0); };
+$("age-box").onchange = () => { $("age-yes").disabled = !$("age-box").checked; $("age-error").textContent = ""; };
+$("age-form").onsubmit = async (e) => {
+  e.preventDefault(); if (!$("age-box").checked) return; $("age-yes").disabled = true;
+  if (await ageSave()) $("age-dlg").close(); else { $("age-yes").disabled = false; $("age-error").textContent = friendly("network"); }
+};
+$("age-out").onclick = async () => { AGE.out = true; $("age-dlg").close(); AGE.out = false; localStorage.removeItem("age_ok"); await sb.auth.signOut(); };
+const RESET = { on: false };
+function resetAsk() {
+  const dlg = $("reset-dlg"); if (dlg.open || !RESET.on) return;
+  for (const id of ["reset-pass", "reset-again"]) $(id).value = "";
+  dlg.querySelectorAll(".eye").forEach((b) => setEye(b, false)); $("reset-error").textContent = ""; $("reset-yes").disabled = false;
+  dlg.showModal(); $("reset-pass").focus();
+}
+$("reset-no").onclick = () => { RESET.on = false; $("reset-dlg").close(); };
+$("reset-dlg").onclose = () => { RESET.on = false; if (state.user && !AGE.ok) setTimeout(ageCheck, 0); };
+$("reset-form").onsubmit = async (e) => {
+  e.preventDefault(); const p = $("reset-pass").value, q = $("reset-again").value; $("reset-error").textContent = "";
+  if (p.length < 6) { $("reset-error").textContent = "Use a password with at least 6 characters."; return; }
+  if (p.length > 72) { $("reset-error").textContent = "Use 72 characters or fewer."; return; }
+  if (p !== q) { $("reset-error").textContent = "The two passwords don't match."; return; }
+  $("reset-yes").disabled = true;
+  const { error } = await sb.auth.updateUser({ password: p });
+  if (!error) { RESET.on = false; $("reset-dlg").close(); toast("Password updated."); return; }
+  $("reset-yes").disabled = false;
+  $("reset-error").textContent = /different from the old/i.test(error.message || "") ? "Pick a password you haven't used here before." : /weak|characters/i.test(error.message || "") ? "That password is too weak. Try a longer one." : friendly(error);
+};
+function leave() { RESET.on = false; if ($("reset-dlg").open) $("reset-dlg").close(); AGE.ok = false; clearTimeout(retryT); $("net-banner").hidden = true; state.user = null; state.chats = []; state.chatsLoaded = false; state.chatId = null; $("app").hidden = true; $("auth").hidden = false; $("splash").hidden = true; }
 
 // ---------------------------------------------------------------- profile
 async function loadProfile() {
@@ -457,12 +620,16 @@ function msgEl(m, isLast) {
   }
   return el;
 }
-const DISCLAIM = "Xenon will get things wrong. Check what it says.";
 function fillMeta(meta, m, isLast) {
   meta.replaceChildren(); if (meta.nextElementSibling?.classList.contains("disclaim")) meta.nextElementSibling.remove();
-  if (m.tokens != null) { const s = document.createElement("span"); s.className = "stat"; s.textContent = `${m.tok_per_sec > 0 ? `${m.tok_per_sec} tok/s · ` : ""}${m.tokens} ${m.tokens === 1 ? "token" : "tokens"}`; meta.append(s); }
-  meta.append(actBtn("copy", "Copy", (e) => copy(splitThink(m.content).answer || m.content, e.currentTarget)));
-  if (isLast) { meta.append(actBtn("redo", "Regenerate", regenerate)); const d = document.createElement("p"); d.className = "disclaim"; d.textContent = DISCLAIM; meta.after(d); }
+  for (const a of RC.acts || ACT_IDS.map((id) => ({ id, label: "" }))) {
+    const lbl = (d) => a.label || d;
+    if (a.id === "stats" && m.tokens != null) { const s = document.createElement("span"); s.className = "stat"; s.textContent = `${m.tok_per_sec > 0 ? `${m.tok_per_sec} tok/s · ` : ""}${m.tokens} ${m.tokens === 1 ? "token" : "tokens"}`; meta.append(s); }
+    else if (a.id === "copy") meta.append(actBtn("copy", lbl("Copy"), (e) => copy(splitThink(m.content).answer || m.content, e.currentTarget)));
+    else if (a.id === "redo" && isLast) meta.append(actBtn("redo", lbl("Regenerate"), regenerate));
+  }
+  const n = RC.note;
+  if (n.on && (isLast || n.all)) { const d = document.createElement("p"); d.className = "disclaim"; d.append(rich(L(n.text))); meta.after(d); }
 }
 function copy(text, btn) { navigator.clipboard.writeText(text).then(() => { btn.innerHTML = icon("check"); btn.classList.add("done"); setTimeout(() => { btn.innerHTML = icon("copy"); btn.classList.remove("done"); }, 1400); }); }
 
@@ -579,7 +746,7 @@ async function stopGen() {
   if (!state.generating || state.stopping) return; state.stopping = true; const cid = state.chatId;
   for (let i = 0; i < 40 && state.generating; i++) { try { await (await api(state.genSpace)).predict("/stop", { access_token: await token(), chat_id: cid || "" }); } catch {} await new Promise((r) => setTimeout(r, 400)); }
 }
-const SEND_LABEL = { mic: "Dictate", send: "Send", stop: "Stop" };
+const SEND_LABEL = { mic: L("Dictate"), send: L("Send"), stop: L("Stop") };
 function syncSend() {
   const b = $("send"), t = input.value.trim();
   const on = state.generating || (state.editing ? !state.busy && (!!t || !!state.editing.prefix) : !state.busy && !!t);
@@ -603,6 +770,7 @@ function notEnglish(t) {                                                        
 }
 $("composer").onsubmit = async (e) => {
   e.preventDefault(); if (state.generating) return stopGen(); const text = input.value.trim();
+  if (!AGE.ok) { ageCheck(); return; }
   if (notEnglish(text)) { toast(NON_EN); return; }
   if (state.editing) { if ((text || state.editing.prefix) && !state.busy) await submitEdit(text); return; }
   if (!text || state.busy) return;
@@ -610,7 +778,7 @@ $("composer").onsubmit = async (e) => {
   state.busy = true;
   const tmp = { role: "user", content };                                            // shown right now, saved a moment later
   input.value = ""; input.style.height = "auto"; store(draftKey(), ""); syncSend();
-  state.messages.push(tmp); const userEl = msgEl(tmp, false); userEl.classList.add("enter"); $("messages").querySelectorAll('.act[aria-label="Regenerate"], .disclaim').forEach((b) => b.remove()); $("messages").append(userEl); $("messages").scrollTop = $("messages").scrollHeight;
+  state.messages.push(tmp); const userEl = msgEl(tmp, false); userEl.classList.add("enter"); $("messages").querySelectorAll('.act[data-act="redo"], .disclaim').forEach((b) => b.remove()); $("messages").append(userEl); $("messages").scrollTop = $("messages").scrollHeight;
   const prep = async () => {
     if (!state.chatId) {
       const { data, error } = await sb.from("chats").insert({ title: shortTitle(text), model: "xenon-lite" }).select("id,title,status,updated_at,context_tokens").single();
@@ -722,7 +890,7 @@ async function streamInner(regen, prep) {
     if (finalized) return; finalized = true;
     const follow = box.scrollHeight - box.scrollTop - box.clientHeight < 260; finished = true; textEl.classList.remove("caret"); if (!thinkSecs && splitThink(m.content).think) thinkSecs = (performance.now() - t0) / 1000; m.think_secs = thinkSecs || null; renderAssistant(el, m.content, false, m.think_secs, m.search); fillMeta(meta, m, true);
     if (follow) { const down = () => { if (box.scrollHeight - box.scrollTop - box.clientHeight < 600) box.scrollTop = box.scrollHeight; }; down(); requestAnimationFrame(down); setTimeout(down, 420); }
-    const prev = box.querySelectorAll(".msg.assistant"); if (prev.length > 1) { const p = prev[prev.length - 2]; p.querySelector('.act[aria-label="Regenerate"]')?.remove(); p.querySelector(".disclaim")?.remove(); }
+    const prev = box.querySelectorAll(".msg.assistant"); if (prev.length > 1) { const p = prev[prev.length - 2]; p.querySelector('.act[data-act="redo"]')?.remove(); p.querySelector(".disclaim")?.remove(); }
     const c = state.chats.find((x) => x.id === chatId); if (c) { c.updated_at = new Date().toISOString(); state.chats = [c, ...state.chats.filter((x) => x !== c)]; renderChats(); store(ck("chats"), state.chats); }
     cacheMsgs(); saveSpot(); maybeSupport(box, chatId);
     if (window.XenonApp) { try { const inChat = document.visibilityState === "visible" && state.chatId === chatId; const ans = splitThink(m.content).answer || m.content; window.XenonApp.notifyReply(chatId, state.chats.find((x) => x.id === chatId)?.title || "Xenon", ans.replace(/\s+/g, " ").trim().slice(0, 280), inChat); } catch {} }
@@ -841,3 +1009,6 @@ window.__xenonOpenChat = (id) => { pendingOpen = id; touch(true); applyPendingOp
 
 // the message box floats over the chat: tell the chat how tall it is (so the last message never hides behind it)
 { const dock = document.querySelector(".dock"); if (dock && window.ResizeObserver) new ResizeObserver(() => document.documentElement.style.setProperty("--dock-h", dock.offsetHeight + "px")).observe(dock); }
+rcPaint(); rcFlags(); rcNotice(); rcStyle();
+if ($("notice-close")) $("notice-close").onclick = () => { if (RC.b) localStorage.setItem("banner_seen", RC.b.id); $("notice").hidden = true; };
+setTimeout(rcLoad, 0);

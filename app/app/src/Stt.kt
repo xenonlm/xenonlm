@@ -116,7 +116,7 @@ class Dictation(private val ctx: Context) {
                         sb.append(' ').append(JSONObject(k.finalResult).optString("text"))
                     } finally { k.close() }
                 } finally { Stt.give() }
-            } catch (e: InterruptedException) { } catch (e: Throwable) { failed = e.message ?: "Couldn't turn that into text" }
+            } catch (e: InterruptedException) { } catch (e: Throwable) { failed = e.message ?: L("Couldn't turn that into text") }
         }.also { it.isDaemon = true; it.priority = Thread.NORM_PRIORITY - 1; it.start() }
         return true
     }

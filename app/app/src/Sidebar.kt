@@ -85,25 +85,25 @@ class MoreDots(ctx: Context) : View(ctx) {
 
 class Sidebar(ctx: Context, private val act: SideActions) : LinearLayout(ctx) {
     private companion object { const val LIMIT = 12 }
-    private val list = ListView(ctx); private val adapter = Adapter(); val avatar = AvatarView(ctx); private val meName = text(ctx, "You", 15f, Pal.TEXT, weight = 500); val dot = View(ctx)
+    private val list = ListView(ctx); private val adapter = Adapter(); val avatar = AvatarView(ctx); private val meName = text(ctx, L("You"), 15f, Pal.TEXT, weight = 500); val dot = View(ctx)
     private var rows: List<Any> = emptyList(); private var renaming: String? = null
     private var reveal = -1; private var expanded = false; private var search: EditText? = null; private var query = ""; private var inside: Set<String> = emptySet(); private var finding: Runnable? = null; private var stop: Runnable? = null
     private val sel = LinkedHashSet<String>(); private var selecting = false; private val selBar = LinearLayout(ctx); private val selCount = text(ctx, "", 15f, Pal.TEXT, weight = 600); private val selDel: FrameLayout; private lateinit var topRows: List<View>; private var busy = false; private var popId: String? = null
     private val selBack: () -> Unit = { endSelect() }
-    private class Skel; private class Empty(val t: String = "No chats yet."); private class More(val open: Boolean, val extra: Int)
+    private class Skel; private class Empty(val t: String = L("No chats yet.")); private class More(val open: Boolean, val extra: Int)
     init {
         orientation = VERTICAL; background = object : android.graphics.drawable.Drawable() { private val p = Paint(); override fun draw(c: Canvas) { val b = bounds; p.color = Pal.RAISE; c.drawRect(b, p); p.color = Pal.LINE; c.drawRect((b.right - ctx.px(1f)).toFloat(), b.top.toFloat(), b.right.toFloat(), b.bottom.toFloat(), p) }; override fun setAlpha(a: Int) {}; override fun setColorFilter(f: android.graphics.ColorFilter?) {}; @Suppress("OVERRIDE_DEPRECATION") override fun getOpacity() = android.graphics.PixelFormat.TRANSLUCENT }; elevation = 0f
         val nc = LinearLayout(ctx).apply { orientation = HORIZONTAL; gravity = Gravity.CENTER_VERTICAL; setPadding(ctx.px(14f), 0, ctx.px(14f), 0); isClickable = true; isFocusable = true
             background = android.graphics.drawable.StateListDrawable().apply { setExitFadeDuration(Motion.CHANGE.toInt()); addState(intArrayOf(android.R.attr.state_pressed), box(Pal.S1, 12f, ctx)); addState(intArrayOf(), null) } }
-        nc.addView(Ico(ctx, "compose", 18, 1.8f, Pal.TEXT), LayoutParams(ctx.px(18f), ctx.px(18f)).apply { rightMargin = ctx.px(12f) }); nc.addView(text(ctx, "New chat", 15f, Pal.TEXT, weight = 500))
+        nc.addView(Ico(ctx, "compose", 18, 1.8f, Pal.TEXT), LayoutParams(ctx.px(18f), ctx.px(18f)).apply { rightMargin = ctx.px(12f) }); nc.addView(text(ctx, L("New chat"), 15f, Pal.TEXT, weight = 500))
         nc.setOnClickListener { act.newChat() }; addView(nc, lp(MATCH, ctx.px(44f)))
         selBar.orientation = HORIZONTAL; selBar.gravity = Gravity.CENTER_VERTICAL; selBar.visibility = GONE
-        val selX = roundIcon(ctx, "x", 40, 19, Pal.MUTED, Color.TRANSPARENT).apply { contentDescription = "Stop selecting"; pressFx(); setOnClickListener { endSelect() } }
-        selDel = roundIcon(ctx, "trash", 40, 19, Pal.DANGER, Color.TRANSPARENT).apply { contentDescription = "Delete selected chats"; pressFx(); setOnClickListener { askDelete() } }
+        val selX = roundIcon(ctx, "x", 40, 19, Pal.MUTED, Color.TRANSPARENT).apply { contentDescription = L("Stop selecting"); pressFx(); setOnClickListener { endSelect() } }
+        selDel = roundIcon(ctx, "trash", 40, 19, Pal.DANGER, Color.TRANSPARENT).apply { contentDescription = L("Delete selected chats"); pressFx(); setOnClickListener { askDelete() } }
         selBar.addView(selX, LayoutParams(ctx.px(40f), ctx.px(40f))); selBar.addView(selCount, LayoutParams(0, WRAP, 1f).apply { leftMargin = ctx.px(6f) }); selBar.addView(selDel, LayoutParams(ctx.px(40f), ctx.px(40f)))
         addView(selBar, lp(MATCH, ctx.px(44f)))
-        val sb = FrameLayout(ctx); val q = field(ctx, "Search chats", sizeDp = 15f).apply { setPadding(ctx.px(44f), ctx.px(10f), ctx.px(38f), ctx.px(10f)); minHeight = 0; imeOptions = android.view.inputmethod.EditorInfo.IME_ACTION_SEARCH; filters = arrayOf(android.text.InputFilter.LengthFilter(60)); background = null; onFocusChangeListener = null; placeholder("Search chats", Pal.TEXT); applyWeight(this, 500) }
-        val clear = roundIcon(ctx, "x", 32, 16, Pal.MUTED, Color.TRANSPARENT).apply { visibility = GONE; contentDescription = "Clear search" }
+        val sb = FrameLayout(ctx); val q = field(ctx, L("Search chats"), sizeDp = 15f).apply { setPadding(ctx.px(44f), ctx.px(10f), ctx.px(38f), ctx.px(10f)); minHeight = 0; imeOptions = android.view.inputmethod.EditorInfo.IME_ACTION_SEARCH; filters = arrayOf(android.text.InputFilter.LengthFilter(60)); background = null; onFocusChangeListener = null; placeholder(L("Search chats"), Pal.TEXT); applyWeight(this, 500) }
+        val clear = roundIcon(ctx, "x", 32, 16, Pal.MUTED, Color.TRANSPARENT).apply { visibility = GONE; contentDescription = L("Clear search") }
         sb.addView(q, FrameLayout.LayoutParams(MATCH, WRAP)); sb.addView(Ico(ctx, "search", 18, 1.8f, Pal.TEXT), FrameLayout.LayoutParams(ctx.px(18f), ctx.px(18f), Gravity.START or Gravity.CENTER_VERTICAL).apply { leftMargin = ctx.px(14f) })
         sb.addView(clear, FrameLayout.LayoutParams(ctx.px(32f), ctx.px(32f), Gravity.END or Gravity.CENTER_VERTICAL).apply { rightMargin = ctx.px(3f) })
         clear.setOnClickListener { q.setText("") }
@@ -122,7 +122,7 @@ class Sidebar(ctx: Context, private val act: SideActions) : LinearLayout(ctx) {
         dot.background = box(Pal.TEXT, 999f, ctx, Pal.DRAWER, 2f); dot.visibility = GONE; face.addView(dot, FrameLayout.LayoutParams(ctx.px(11f), ctx.px(11f), Gravity.TOP or Gravity.END).apply { topMargin = -ctx.px(2f); rightMargin = -ctx.px(2f) })
         face.clipChildren = false; me.clipChildren = false
         me.addView(face, LayoutParams(ctx.px(32f), ctx.px(32f))); me.addView(meName.apply { maxLines = 1; ellipsize = TextUtils.TruncateAt.END }, LayoutParams(0, WRAP, 1f).apply { leftMargin = ctx.px(10f) })
-        me.contentDescription = "Profile and settings"; foot.addView(me, LayoutParams(0, WRAP, 1f))
+        me.contentDescription = L("Profile and settings"); foot.addView(me, LayoutParams(0, WRAP, 1f))
         addView(foot, lp(MATCH, WRAP))
     }
     /** the panel ends above the keyboard, and a chat being renamed is scrolled into view, so the box you type in is never under the keys */
@@ -143,7 +143,7 @@ class Sidebar(ctx: Context, private val act: SideActions) : LinearLayout(ctx) {
         val out = ArrayList<Any>()
         val shown = if (query.isEmpty()) App.chats else App.chats.filter { it.title.lowercase().contains(query) || it.id in inside }
         if (App.chats.isEmpty()) { if (App.chatsLoaded) out.add(Empty()) else repeat(5) { out.add(Skel()) } }
-        else if (shown.isEmpty()) out.add(Empty("No chats match"))
+        else if (shown.isEmpty()) out.add(Empty(L("No chats match")))
         else { val capped = query.isEmpty() && !expanded && shown.size > LIMIT; out.addAll(if (capped) shown.take(LIMIT) else shown)
             if (query.isEmpty() && shown.size > LIMIT) out.add(More(expanded, shown.size - LIMIT)) }
         if (selecting) { sel.retainAll(App.chats.map { it.id }.toSet()); if (sel.isEmpty() && !busy) endSelect() else paintSel() }
@@ -177,15 +177,15 @@ class Sidebar(ctx: Context, private val act: SideActions) : LinearLayout(ctx) {
     private fun paintSel() { selCount.text = if (sel.size == 1) "1 chat selected" else "${sel.size} chats selected" }
     private fun askDelete() {
         if (busy || sel.isEmpty()) return; val ids = sel.toList(); val n = ids.size
-        Dialogs.confirm(if (n == 1) "Delete this chat?" else "Delete $n chats?", "${if (n == 1) "It is" else "They are"} deleted for good, with every message inside. This can't be undone.", "Delete") {
+        Dialogs.confirm(if (n == 1) L("Delete this chat?") else Remote.f("Delete {n} chats?", "n" to n), "${if (n == 1) L("It is") else L("They are")} deleted for good, with every message inside. This can't be undone.", L("Delete")) {
             busy = true; selDel.alpha = 0.4f
             act.deletedMany(ids) { ok -> busy = false; selDel.alpha = 1f; if (ok) endSelect() }
         }
     }
     private fun rowMenu(c: Chat, anchor: View) {
         Pop.show(anchor, listOf(
-            MenuItem("Rename", "edit") { renaming = c.id; adapter.notifyDataSetChanged() },
-            MenuItem("Delete", "trash", kind = "danger") { act.deleted(c) }), above = false, minDp = 176, leftFromRight = 170)
+            MenuItem(L("Rename"), "edit") { renaming = c.id; adapter.notifyDataSetChanged() },
+            MenuItem(L("Delete"), "trash", kind = "danger") { act.deleted(c) }), above = false, minDp = 176, leftFromRight = 170)
     }
     private inner class Adapter : BaseAdapter() {
         override fun getCount() = rows.size
@@ -206,9 +206,9 @@ class Sidebar(ctx: Context, private val act: SideActions) : LinearLayout(ctx) {
         /** the end of the list: older chats wait behind a ">" button; open, the same button reads "<" and folds them away again */
         private fun moreRow(ctx: Context, m: More): View {
             val row = LinearLayout(ctx).apply { orientation = HORIZONTAL; gravity = Gravity.CENTER_VERTICAL; setPadding(ctx.px(14f), ctx.px(11f), ctx.px(14f), ctx.px(11f)); isClickable = true; pressFx() }
-            row.addView(text(ctx, if (m.open) "Show fewer" else "Older chats · ${m.extra}", 14.5f, Pal.MUTED, weight = 500), LayoutParams(0, WRAP, 1f))
+            row.addView(text(ctx, if (m.open) L("Show fewer") else Remote.f("Older chats · {n}", "n" to m.extra), 14.5f, Pal.MUTED, weight = 500), LayoutParams(0, WRAP, 1f))
             row.addView(Ico(ctx, "chev-right", 18, 1.8f, Pal.MUTED).apply { rotation = if (m.open) 180f else 0f }, LayoutParams(ctx.px(18f), ctx.px(18f)))
-            row.contentDescription = if (m.open) "Show fewer chats" else "Show older chats"
+            row.contentDescription = if (m.open) L("Show fewer chats") else L("Show older chats")
             row.setOnClickListener { if (expanded) fold() else { expanded = true; reveal = rows.indexOf(m); render(); list.postDelayed({ reveal = -1 }, 400) } }
             return row
         }

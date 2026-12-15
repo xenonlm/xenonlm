@@ -3,7 +3,6 @@ package com.xenonlm.app
 import android.content.Context
 import android.graphics.Canvas
 import android.graphics.Paint
-import android.graphics.Typeface
 import android.text.Editable
 import android.text.Layout
 import android.text.Spannable
@@ -33,7 +32,7 @@ class CssLH(private val h: Float) : LineHeightSpan {
 }
 
 fun applyWeight(t: TextView, w: Int) {
-    t.typeface = when { w >= 600 -> Typeface.create(Typeface.DEFAULT, Typeface.BOLD); w >= 500 -> Typeface.create("sans-serif-medium", Typeface.NORMAL); else -> Typeface.DEFAULT }
+    t.typeface = Fonts.ui(w)
 }
 
 /** a TextView that lays out like the website: font size in CSS px (= dp), line height as a multiple of it, letter spacing in px */

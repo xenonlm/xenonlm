@@ -56,7 +56,7 @@ object App {
     var chatId: String? = null
     var messages = ArrayList<Msg>()
     var busy = false; @Volatile var generating = false; var stopping = false; var full = false
-    var name = "You"; var avatarPath: String? = null
+    var name = L("You"); var avatarPath: String? = null
     var editing: Msg? = null; var editPrefix = ""
     var models: JSONObject? = null
     fun chat(id: String?) = chats.firstOrNull { it.id == id }

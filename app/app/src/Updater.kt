@@ -44,7 +44,7 @@ class Updater(private val ctx: Context, private val emit: (JSONObject) -> Unit) 
                 latestSize = j.optLong("size", 0)
                 emit(if (code > currentCode()) state("available") else state("uptodate"))
             } catch (e: Exception) {
-                emit(state("error", "Couldn't check for updates. Check your connection."))
+                emit(state("error", L("Couldn't check for updates. Check your connection.")))
             }
         }.start()
     }
@@ -58,13 +58,13 @@ class Updater(private val ctx: Context, private val emit: (JSONObject) -> Unit) 
                 download("https://xenonlm.com/xenonlm.apk", file)
                 if (latestSha.isNotEmpty() && sha256(file) != latestSha.lowercase()) {
                     file.delete()
-                    emit(state("error", "The download didn't match. Try again."))
+                    emit(state("error", L("The download didn't match. Try again.")))
                     return@Thread
                 }
-                emit(state("installing", "Android will ask you to confirm."))
+                emit(state("installing", L("Android will ask you to confirm.")))
                 commit(file)
             } catch (e: Exception) {
-                emit(state("error", "The update failed. Check your connection and try again."))
+                emit(state("error", L("The update failed. Check your connection and try again.")))
             } finally {
                 busy = false
             }
