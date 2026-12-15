@@ -3,10 +3,10 @@
   {
    "h": "",
    "p": [
-    "XenonLM stores the email address, password, display name and profile picture on your account, along with every chat you have.",
+    "XenonLM stores the email address, display name and profile picture on your account, along with every chat you have.",
     "XenonLM is able to open and see the chats that are stored on your account at any time.",
     "Every message you send to Xenon also includes the local time on your device and your rough city.",
-    "Anything you delete in XenonLM is deleted permanently from our side, and no copies of it are kept."
+    "Anything you delete in XenonLM is deleted permanently from our side. Chats you send a rating for may be kept for up to 90 days so we can review them."
    ]
   }
  ]

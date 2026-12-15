@@ -739,6 +739,26 @@ def _fb_remove(names) -> bool:
         print("feedback delete:", r.status_code, r.text[:160], flush=True); return False
     except Exception as e:
         print("feedback delete error:", repr(e)[:160], flush=True); return False
+FB_KEEP_DAYS = 90
+def _fb_prune() -> int:
+    if not _fb_ready(): return 0
+    cut = f"{int((time.time() - FB_KEEP_DAYS * 86400) * 1000):013d}"; gone = 0
+    for _ in range(50):
+        r = http.post(f"{SUPABASE_URL}/storage/v1/object/list/{FB_BUCKET}", json={"prefix": "", "limit": 1000, "offset": 0, "sortBy": {"column": "name", "order": "asc"}}, headers=_admin_headers())
+        if r.status_code != 200: print("feedback prune list:", r.status_code, flush=True); break
+        old = [o["name"] for o in r.json() if FB_NAME.match(o.get("name", "")) and o["name"][:13] < cut]
+        if not old or not _fb_remove(old): break
+        gone += len(old)
+        if len(old) < 1000: break
+    return gone
+def _fb_prune_loop():
+    while True:
+        try:
+            n = _fb_prune()
+            if n: print("feedback pruned:", n, flush=True)
+        except Exception as e: print("feedback prune error:", repr(e)[:160], flush=True)
+        time.sleep(6 * 3600)
+threading.Thread(target=_fb_prune_loop, daemon=True).start()
 @app.api(name="feedback", concurrency_limit=4, time_limit=30)
 def feedback(access_token: str, payload: str) -> str:
     """one rating -> 'OK' or 'ERR message'. The payload is checked field by field and rebuilt, never stored as sent."""
