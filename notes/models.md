@@ -1,6 +1,6 @@
 # Models
 
-Last verified: 2026-12-10
+Last verified: 2026-12-15
 
 ## Specifications
 | | Nano 154M | Nano 412M |
