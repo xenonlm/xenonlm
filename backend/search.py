@@ -1,7 +1,7 @@
 """Web search for XenonLM: Tavily + a source policy (sources.json) + an exact clock for time/date questions.
 The model only ever sees results returned here; the browser only ever gets domains/links from here (never from model text)."""
 import json, os, re, threading, time, collections
-from datetime import datetime
+from datetime import datetime, timezone
 from urllib.parse import urlparse
 
 HERE = os.path.dirname(os.path.abspath(__file__))
@@ -126,6 +126,11 @@ def clock_result(query: str):
 
 # ---------------------------------------------------------------- turn raw Tavily results into what the model sees
 _STOP = set("the a an of in on at to for is are was were what whats who how when where which latest current now today new this that and or with about".split())
+_TERM = re.compile(r"[a-z0-9]+(?:&[a-z0-9]+)+|[a-z][a-z0-9]*(?:\+\+|#)|[a-z0-9]+")
+def _terms(text: str, min_len: int = 3) -> list:
+    """words of a query or a sentence; names like S&P, AT&T, C++ and C# stay whole (split, their pieces were too short to count)"""
+    return [w for w in _TERM.findall((text or "").lower()) if len(w) >= min_len or not w.isalnum()]
+
 def clean_snippet(text: str, query: str = "", limit: int = 320) -> str:
     """Strip web debris (markdown, menus, image tags, urls, 'See more' lines), keep the sentences that answer the query."""
     t = untrusted(text)
@@ -140,12 +145,12 @@ def clean_snippet(text: str, query: str = "", limit: int = 320) -> str:
     junk = re.compile(r"(donat|fundrais|support our|newsroom|cookie|privacy policy|terms of use|subscribe|newsletter|sign in|log in|all rights reserved|AP Photo|Getty Images|photo:|copyright|follow us|download the app|accept all)", re.I)
     sents = [x.strip() for x in re.split(r"(?<=[.!?])\s+(?=[A-Z0-9\"'])", t) if len(x.strip()) > 18 and not junk.search(x)]
     if not sents: return t[:limit].rsplit(" ", 1)[0] if len(t) > limit else t
-    q = {w for w in re.findall(r"[a-z0-9]+", query.lower()) if w not in _STOP and len(w) > 2}
+    q = {w for w in _terms(query) if w not in _STOP}
     seen_s = set(); scored = []
     for i, x in enumerate(sents):
         k = x.lower()[:60]
         if k in seen_s: continue
-        seen_s.add(k); words = set(re.findall(r"[a-z0-9]+", x.lower()))
+        seen_s.add(k); words = set(_terms(x, 1))
         scored.append((len(q & words) * 2 + (1 if re.search(r"\d", x) else 0) - i * 0.15, i, x))
     keep, tot = [], 0
     for sc, i, x in sorted(scored, key=lambda z: -z[0]):
@@ -242,8 +247,32 @@ def web_search(uid: str, query: str):
     from concurrent.futures import ThreadPoolExecutor
     with ThreadPoolExecutor(max(1, len(res))) as ex: oks = list(ex.map(lambda r: url_safe(r.get("url", "")), res))
     res = [dict(r, safe=True) for r, ok in zip(res, oks) if ok]                 # unsafe links never reach the model or the screen
+    res = keep_results(res, query)                                               # short, repetitive, code, non-English or stale pages never reach the model
     with _lock: _cache[key] = (time.time(), res)
     return res, None
+
+# ---------------------------------------------------------------- the same result filter the training data uses (data-v4-open/search_block.py): the model only ever
+# sees results like the ones it was trained on. Clock answers are exact and short, so they are never filtered.
+_NONEN = set("el la los las una uno unos que del para por con es en se lo como mas pero sus le les des du et est une pour dans sont avec der die das und ist nicht mit ein eine auf dem den zu von il che di della sono per non um uma os com".split())
+_YEAR = re.compile(r"(?<!\d)(19[5-9]\d|20[0-4]\d)(?!\d)")
+_CODE = set("{}()=;[]<>\\|$")
+_FRESH = re.compile(r"\b(latest|current(?:ly)?|now|today|tonight|tomorrow|this (?:week|weekend|month|year|season)|recent(?:ly)?|news|newest|price|weather|forecast|scores?|stock|exchange rate|president|ceo|prime minister|release date)\b|(?<!\d)20[2-4]\d(?!\d)", re.I)
+_CLOCK_KEEP = re.compile(r"^(?:current\s+)?(time|date|day)\s+(?:in|at|for)\s+(.+)$", re.I)
+def drop_reason(r, year: int, fresh: bool):
+    sn = _clean(r.get("snippet") or r.get("content") or "")
+    w = re.findall(r"[a-zA-ZÀ-ɏ]+", sn)
+    if len(w) < 15: return "short"
+    if len({x.lower() for x in w}) / len(w) < 0.5: return "repeats itself"
+    if sum(c in _CODE for c in sn) / max(1, len(sn)) > 0.02 or re.search(r"\b(?:const|var|function|def|return|import)\b[^.]{0,40}[=({]", sn): return "code"
+    lw = [x.lower() for x in w]
+    if sum(x in _NONEN for x in lw) / len(lw) > 0.06 or sum(not x.isascii() for x in w) / len(w) > 0.05: return "not English"
+    ys = [int(y) for y in _YEAR.findall((r.get("title") or "") + " " + (urlparse(r.get("url") or "").path or ""))]
+    if fresh and ys and max(ys) <= year - 3: return "old"
+    return None
+def keep_results(results, query: str = "", year: int = 0):
+    if _CLOCK_KEEP.match((query or "").strip().rstrip("?.")) or any(r.get("domain") == "xenonlm.com" for r in results or []): return list(results or [])
+    year = year or datetime.now(timezone.utc).year; fresh = bool(_FRESH.search(query or ""))
+    return [r for r in (results or []) if drop_reason(r, year, fresh) is None]
 
 def format_block(results, error=None) -> str:
     if error: return "[search unavailable]" if "unavailable" in error or "limit" in error else "No results."
@@ -253,8 +282,10 @@ def format_block(results, error=None) -> str:
 _STOP = set("the a an and or of to in on at for is are was were be it its this that what whats when where who how why which do does did can could will would should my your me i you we they he she right now today latest new news open price yet still near".split())
 def relevant(r, query: str) -> bool:
     """does a result mention most of the query's real words? (news search can return unrelated headlines for 'right now' questions)"""
-    words = {w for w in re.findall(r"[a-z0-9]+", query.lower()) if len(w) > 2 and w not in _STOP}
+    words = {w for w in _terms(query) if w not in _STOP}
     text = (r.get("title", "") + " " + r.get("snippet", "")).lower()
+    names = [w for w in words if not w.isalnum()]
+    if names and not any(w in text for w in names): return False                  # a name like S&P or C++ must be on the page
     return not words or sum(w in text for w in words) / len(words) >= 0.6          # most of the key words, not just one ("wadi" alone matched a crash in Wadi Ara)
 
 def nano_block(results, error=None, n=3, chars=260) -> str:
