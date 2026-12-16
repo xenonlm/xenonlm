@@ -34,6 +34,27 @@ check("a reply to Xenon carries its earlier message", h == [{"role": "assistant"
 h = d.history(m(content="<@111> why?", referenced_message={"author": {"id": "42"}, "content": "my text"}), BOT)
 check("a reply to someone else carries nothing extra", len(h) == 1)
 
+# ---- replies to Xenon
+rx = lambda **kw: m(**{"type": 19, "content": "good", "referenced_message": {"id": "1", "author": {"id": BOT}, "content": "> hey xenon\nhey! how's your day going?"}, **kw})
+check("a reply to Xenon counts even without an @", d.wants_reply(rx(), BOT))
+check("a reply to someone else still needs an @", not d.wants_reply(m(type=19, content="x", referenced_message={"author": {"id": "8"}, "content": "y"}), BOT))
+check("a /xenon answer in the chain becomes the question and the answer", d.history(rx(), BOT) == [{"role": "user", "content": "hey xenon"}, {"role": "assistant", "content": "hey! how's your day going?"}, {"role": "user", "content": "good"}])
+check("a reply with the ping off (no text from Discord) is spotted", d.unreadable(rx(content=""), BOT) and not d.unreadable(rx(), BOT) and not d.unreadable(rx(content="", mentions=[{"id": BOT}]), BOT))
+pages = {"3": {"id": "3", "author": {"id": "42"}, "content": "<@111> tell me about cats", "message_reference": {"message_id": "2"}},
+         "2": {"id": "2", "author": {"id": "8"}, "content": "unrelated", "message_reference": None}}
+deep = m(type=19, content="and dogs?", referenced_message={"id": "4", "author": {"id": BOT}, "content": "Cats nap a lot.", "message_reference": {"message_id": "3"}})
+hd = d.history(deep, BOT, fetch=lambda i: pages.get(i))
+check("the reply chain is followed back, oldest first, roles merged", hd[0] == {"role": "user", "content": "unrelated\ntell me about cats"} and hd[1]["role"] == "assistant" and hd[-1] == {"role": "user", "content": "and dogs?"})
+calls = []
+d.history(deep, BOT, fetch=lambda i: calls.append(i) or {"id": i, "author": {"id": "42"}, "content": "x", "message_reference": {"message_id": str(int(i) + 10)}})
+check("the chain stops after a few hops", len(calls) == d.HOPS - 1)
+big = m(type=19, content="q", referenced_message={"author": {"id": BOT}, "content": "z" * 5000})
+check("a chain too long for the model's window is left out", d.history(big, BOT) == [{"role": "user", "content": "q"}])
+check("Xenon's grey hint is never fed back to the model", d.history(rx(referenced_message={"author": {"id": BOT}, "content": "> hi\nhello\n-# I can't see replies here."}), BOT)[1] == {"role": "assistant", "content": "hello"})
+check("the hint is added only where replies can't reach Xenon", d.HIDDEN_NOTE in d.slash_reply("q", "a", note=True)[-1] and d.HIDDEN_NOTE not in d.slash_reply("q", "a")[-1])
+check("bot DMs and servers with the bot need no hint", d.bot_sees({"context": 1}) and d.bot_sees({"context": 0, "guild_id": "7", "authorizing_integration_owners": {"0": "7", "1": "42"}}))
+check("group chats and servers without the bot get the hint", not d.bot_sees({"context": 2, "authorizing_integration_owners": {"1": "42"}}) and not d.bot_sees({"context": 0, "guild_id": "7", "authorizing_integration_owners": {"1": "42"}}))
+
 # ---- splitting
 parts = d.split_reply(("word " * 900).strip())
 check("a long reply is split into Discord-sized parts", all(len(p) <= 2000 for p in parts) and len(parts) == 3)
@@ -79,6 +100,11 @@ bot2.on_message(m(guild_id=None)); time.sleep(0.5)
 sent = [c[2]["content"] for c in bot2.http.calls if c[1].endswith("/messages")]
 check("an error gives a plain message, no internals", sent == ["Something went wrong. Try again."] and bot2.waiting == 0)
 
+h7 = FakeHttp(); h7.limit_once = False; b7 = d.Bot("t", lambda k, ms: "nope", http=h7, log=lambda *a: None); b7.bot_id = BOT
+b7.on_message(rx(id="700", content="")); time.sleep(0.4)
+sent7 = [c[2]["content"] for c in h7.calls if c[1].endswith("/messages")]
+check("a ping-off reply gets a short how-to instead of a guessed answer", len(sent7) == 1 and "ping" in sent7[0])
+
 # ---- /xenon
 def inter(uid="42", prompt="what is a cat", guild=True, **kw):
     base = {"id": "77", "token": "itok", "application_id": "555", "type": 2, "data": {"name": "xenon", "options": [{"name": "prompt", "type": 3, "value": prompt}]}}
@@ -97,8 +123,8 @@ def slow2(key, msgs):
     seen_keys.append((key, msgs)); gate2.wait(5); return "Cats are small mammals."
 h4 = FakeHttp(); h4.limit_once = False; b4 = d.Bot("t", slow2, http=h4, log=lambda *a: None); b4.bot_id = BOT
 b4.on_interaction(inter()); time.sleep(0.3)
-b4.on_interaction(inter(prompt="again")); time.sleep(0.3)
-cb = [c for c in h4.calls if c[1].endswith("/interactions/77/itok/callback")]
+b4.on_interaction(inter(id="78", prompt="again")); time.sleep(0.3)
+cb = [c for c in h4.calls if c[1].endswith("/itok/callback")]
 check("Discord gets an instant 'thinking' answer", any(c[2] == {"type": 5} for c in cb))
 check("a second /xenon while busy gets a private note", any(c[2]["type"] == 4 and c[2]["data"]["flags"] == 64 and "One question" in c[2]["data"]["content"] for c in cb))
 gate2.set(); time.sleep(0.8)
@@ -112,8 +138,52 @@ class Refuse(FakeHttp):
 h5 = Refuse(); b5 = d.Bot("t", lambda k, m: "x", http=h5, log=lambda *a: None)
 b5.on_interaction(inter()); time.sleep(0.5)
 check("an expired interaction frees its slot and runs no model", b5.waiting == 0 and not b5.busy and not any(c[0] == "PATCH" for c in h5.calls))
-b5.waiting = d.QUEUE_MAX; b5.on_interaction(inter(uid="50")); time.sleep(0.3)
+b5.waiting = d.QUEUE_MAX; b5.on_interaction(inter(id="79", uid="50")); time.sleep(0.3)
 check("a full queue answers /xenon privately", any((c[2] or {}).get("data", {}).get("flags") == 64 for c in h5.calls) and b5.waiting == d.QUEUE_MAX)
+
+# ---- one answer per message, even with two copies of the server connected (a restart overlaps them)
+leader = {"who": "new"}
+def mk(name):
+    h = FakeHttp(); h.limit_once = False
+    b = d.Bot("t", lambda k, m: f"from {name}", http=h, log=lambda *a: None, lease=lambda: leader["who"] == name); b.bot_id = BOT; return b, h
+old_b, old_h = mk("old"); new_b, new_h = mk("new")
+msg = m(id="500", guild_id=None, content="hey")
+old_b.on_message(msg); new_b.on_message(msg); time.sleep(0.6)
+sent_old = [c for c in old_h.calls if c[1].endswith("/messages")]; sent_new = [c for c in new_h.calls if c[1].endswith("/messages")]
+check("only the copy holding the lease replies to a message", len(sent_new) == 1 and not sent_old)
+check("the quiet copy shows no typing and frees its slot", not any(c[1].endswith("/typing") for c in old_h.calls) and old_b.waiting == 0)
+old_b.on_interaction(inter(id="900")); new_b.on_interaction(inter(id="900")); time.sleep(0.6)
+check("only the lease holder answers /xenon", any(c[1].endswith("/callback") for c in new_h.calls) and not any(c[1].endswith("/callback") for c in old_h.calls) and old_b.waiting == 0 and not old_b.busy)
+n0 = len(new_h.calls); new_b.on_message(msg); time.sleep(0.4)
+check("the same message delivered twice is answered once", len(new_h.calls) == n0)
+def broken(): raise RuntimeError("storage down")
+b6 = d.Bot("t", lambda k, m: "ok", http=FakeHttp(), log=lambda *a: None, lease=broken); b6.bot_id = BOT; b6.http.limit_once = False
+b6.on_message(m(id="501", guild_id=None)); time.sleep(0.5)
+check("if the lease check fails, it still answers", any(c[1].endswith("/messages") for c in b6.http.calls))
+
+# ---- the lease itself (taken out of app.py, run against a fake storage)
+src2 = open(os.path.join(os.path.dirname(os.path.abspath(__file__)), "..", "app.py"), encoding="utf-8").read()
+lcode = src2[src2.index('BOT_BUCKET = "bot-state"'):src2.index("def _lease_beat():")]
+class Store:
+    def __init__(self): self.obj = None; self.bucket = False
+    def post(self, url, json=None, content=None, headers=None):
+        if url.endswith("/bucket"): self.bucket = True; return Resp(200)
+        assert headers.get("x-upsert") == "true"; self.obj = content; return Resp(200)
+    def get(self, url, headers=None):
+        return Resp(200, __import__("json").loads(self.obj)) if self.obj else Resp(400)
+store = Store()
+def copy(me):
+    env = dict(SUPABASE_URL="https://x", secrets=__import__("secrets"), http=store, json=__import__("json"), time=time, _admin_headers=lambda: {"apikey": "k"})
+    exec(lcode, env); env["_LEASE"]["me"] = me; return env
+A = copy("a"); B = copy("b")
+A["_lease_write"]()
+check("the first copy holds the lease", A["_lease_mine"]() and not B["_lease_mine"]())
+B["_lease_write"]()
+check("a newer copy takes over and the old one goes quiet", B["_lease_mine"]() and not A["_lease_mine"]())
+store.obj = __import__("json").dumps({"id": "b", "at": time.time() - 400})
+check("a lease abandoned for minutes is taken over", A["_lease_mine"]() and not B["_lease_mine"]())
+store.obj = None
+check("a missing lease is claimed", B["_lease_mine"]() and store.bucket)
 
 # ---- fake gateway
 import websockets, websockets.exceptions
@@ -135,7 +205,7 @@ async def gateway(ws):
         seen["identify"] = first
         await ws.send(json.dumps({"op": 0, "s": 1, "t": "READY", "d": {"user": {"id": BOT}, "application": {"id": "555"}, "session_id": "sess1", "resume_gateway_url": f"ws://127.0.0.1:{PORT}"}}))
         await ws.send(json.dumps({"op": 0, "s": 2, "t": "MESSAGE_CREATE", "d": m(guild_id=None, content="ping")}))
-        await ws.send(json.dumps({"op": 0, "t": "INTERACTION_CREATE", "d": inter(uid="61")}))
+        await ws.send(json.dumps({"op": 0, "t": "INTERACTION_CREATE", "d": inter(id="80", uid="61")}))
         await asyncio.sleep(1.0)
         await ws.send(json.dumps({"op": 7, "d": None}))
     elif n == 2:
@@ -168,7 +238,7 @@ check("a rejected token (4004) stops it instead of looping", seen["conns"] == 4)
 # ---- the app's reply function (taken out of app.py, run with stand-ins)
 import re, threading as th
 src = open(os.path.join(os.path.dirname(os.path.abspath(__file__)), "..", "app.py"), encoding="utf-8").read()
-code = src[src.index("DISCORD_MAX_REPLY = "):src.index('if os.environ.get("DISCORD_BOT_TOKEN"')]
+code = src[src.index("DISCORD_MAX_REPLY = "):src.index('BOT_BUCKET = "bot-state"')]
 class Eng:
     lock = th.Lock(); out = "<think>plan</think>Hello there!"
     def respond(self, msgs, ctx, web, level, search_fn, stop_ev, max_reply, temperature):

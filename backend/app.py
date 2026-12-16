@@ -967,8 +967,34 @@ def _discord_reply(key, msgs):
     finally: timer.cancel()
     text = text.replace("You can turn it on in the + menu (Web search) and ask again.", "It isn't available on Discord yet.")
     return _THINK_RE.sub("", _dedupe_loop(_fix_tags(text))).strip() or "…"
+# A restart runs the old and new server side by side for a minute, both connected to Discord. The newest copy claims a small private
+# file; each copy answers only while the file names it, so every message gets one reply. A holder that stops for 3 minutes loses it.
+BOT_BUCKET = "bot-state"; _LEASE = {"me": secrets.token_hex(6), "ready": False}
+def _lease_url(): return f"{SUPABASE_URL}/storage/v1/object/{BOT_BUCKET}/discord-leader.json"
+def _lease_write():
+    if not _LEASE["ready"]:
+        r = http.post(f"{SUPABASE_URL}/storage/v1/bucket", json={"id": BOT_BUCKET, "name": BOT_BUCKET, "public": False, "file_size_limit": 1024}, headers=_admin_headers())
+        _LEASE["ready"] = r.status_code in (200, 201, 409) or "already exists" in r.text.lower()
+    r = http.post(_lease_url(), content=json.dumps({"id": _LEASE["me"], "at": time.time()}), headers={**_admin_headers(), "Content-Type": "application/json", "x-upsert": "true", "Cache-Control": "no-cache"})
+    if r.status_code >= 300: raise RuntimeError(f"lease write {r.status_code}")
+def _lease_mine() -> bool:
+    r = http.get(_lease_url(), headers={**_admin_headers(), "Cache-Control": "no-cache"})
+    if r.status_code == 200:
+        d = r.json()
+        if d.get("id") == _LEASE["me"]: return True
+        if time.time() - float(d.get("at", 0)) < 180: return False
+    _lease_write(); return True                                   # missing or abandoned: take it over
+def _lease_beat():
+    while True:
+        time.sleep(60)
+        try:
+            if _lease_mine(): _lease_write()
+        except Exception as e: print("discord lease:", type(e).__name__, flush=True)
 if os.environ.get("DISCORD_BOT_TOKEN", "").strip():
-    import discord_bot; discord_bot.start(os.environ["DISCORD_BOT_TOKEN"], _discord_reply)
+    try: _lease_write()                                           # claim before connecting: from now on the old copy stays quiet
+    except Exception as e: print("discord lease:", type(e).__name__, flush=True)
+    threading.Thread(target=_lease_beat, daemon=True).start()
+    import discord_bot; discord_bot.start(os.environ["DISCORD_BOT_TOKEN"], _discord_reply, lease=_lease_mine)
 if SEARCH_OK: threading.Thread(target=websearch.sync_usage, args=(True,), daemon=True).start()     # checks the Tavily key and reads this month's real usage (free call)
 demo = app
 if __name__ == "__main__":
