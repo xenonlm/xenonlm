@@ -18,7 +18,6 @@ export default {
       const c = request.cf || {};
       return new Response(JSON.stringify({ country: c.country || null, city: c.city || null, region: c.region || null, tz: c.timezone || null }), { headers: { "Content-Type": "application/json", "Cache-Control": "no-store", "X-Content-Type-Options": "nosniff" } });
     }
-    if (url.pathname === "/privacy") return Response.redirect("https://xenonlm.com/#privacy", 301);        // the policy lives on the home page now
     const res = await env.ASSETS.fetch(request);
     const h = new Headers(res.headers);
     if (url.pathname === "/preview-frame") {                                                                    // the code preview page: runs only inside a sandboxed frame of our own pages, no network at all
@@ -34,6 +33,7 @@ export default {
     h.set("X-Frame-Options", "DENY"); h.set("Cross-Origin-Opener-Policy", "same-origin");
     h.set("Permissions-Policy", "microphone=(self), camera=(), geolocation=(), payment=(), usb=(), bluetooth=(), serial=()");
     if (url.pathname === "/feedback" || url.pathname === "/feedback.html") { h.set("X-Robots-Tag", "noindex, nofollow"); h.set("Cache-Control", "no-store"); h.set("Referrer-Policy", "no-referrer"); }      // the owner-only feedback reader
+    if (url.pathname === "/llms.txt") h.set("X-Robots-Tag", "noindex");                                          // for AI tools to read, not a page for search results
     if (url.pathname === "/sw.js") h.set("Service-Worker-Allowed", "/");
     return new Response(res.body, { status: res.status, headers: h });
   },

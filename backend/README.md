@@ -12,3 +12,5 @@ startup_duration_timeout: 30m
 ---
 
 XenonLM: chat with Xenon-Nano, a tiny 154M-parameter model trained from scratch (own PyTorch code, CPU inference). Custom frontend, Supabase for accounts and chat history.
+
+Website: **[xenonlm.com](https://xenonlm.com)** · [Privacy](https://xenonlm.com/privacy) · [Terms](https://xenonlm.com/terms)

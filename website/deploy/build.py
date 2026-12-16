@@ -18,6 +18,8 @@ if len(DAY) != 10: DAY = datetime.date.today().isoformat()
 open(os.path.join(OUT, "sitemap.xml"), "w", encoding="utf-8").write(f'''<?xml version="1.0" encoding="UTF-8"?>
 <urlset xmlns="http://www.sitemaps.org/schemas/sitemap/0.9">
   <url><loc>https://xenonlm.com/</loc><lastmod>{DAY}</lastmod></url>
+  <url><loc>https://xenonlm.com/privacy</loc><lastmod>{DAY}</lastmod></url>
+  <url><loc>https://xenonlm.com/terms</loc><lastmod>{DAY}</lastmod></url>
 </urlset>
 ''')
 cfg = json.load(open(os.path.join(SRC, "..", "config", "app-config.json"), encoding="utf-8"))
