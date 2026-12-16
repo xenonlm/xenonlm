@@ -83,7 +83,20 @@ async function rcLoad() {
     localStorage.setItem("rc", t); Object.assign(RC, c); rcPaint(); rcFlags(); rcNotice(); rcStyle();
   } catch {}
 }
-function rcFlags() { const w = $("m-web"); if (w) w.hidden = !on("web_search"); const g = $("auth-forgot"); if (g) g.hidden = !!state.signUp || !on("forgot_password", false); }
+// web search: the config flag turns it on for everyone; the server's /api/search says if it can run now (key works, free credits left this month)
+let webLive = (() => { try { const j = JSON.parse(localStorage.getItem("webLive") || "null"); return j && typeof j.ok === "boolean" ? j : null; } catch { return null; } })();
+const webReal = () => on("search", false) && !(webLive && webLive.ok === false);
+const webOn = () => webReal() && localStorage.getItem("web") === "1";
+let webAsked = 0;
+function syncWeb() {
+  if (!on("search", false) || Date.now() - webAsked < 300000) return; webAsked = Date.now();
+  fetch("https://haythamuwu-nano.hf.space/api/search", { credentials: "omit" }).then((r) => (r.ok ? r.json() : null)).then((j) => {
+    if (!j || typeof j.ok !== "boolean") return; webLive = { ok: j.ok, left: Math.max(0, Math.min(100000, j.left | 0)) };
+    localStorage.setItem("webLive", JSON.stringify(webLive)); paintWeb();
+  }).catch(() => {});
+}
+function paintWeb() { const w = $("m-web"); if (!w) return; const real = webReal(); w.hidden = !real && !on("web_search"); w.classList.toggle("dim", !real); w.setAttribute("aria-disabled", String(!real)); w.setAttribute("aria-checked", String(webOn())); }
+function rcFlags() { paintWeb(); syncWeb(); const g = $("auth-forgot"); if (g) g.hidden = !!state.signUp || !on("forgot_password", false); }
 
 const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
 // every database/login call gets a time limit (so nothing hangs for a minute in silence) and reads retry once
@@ -664,7 +677,7 @@ fetch("/models.json", { cache: "no-cache" }).then((r) => (r.ok ? r.json() : null
   if (!j || !Array.isArray(j.models)) return; const ms = j.models.filter((m) => m && typeof m.id === "string" && typeof m.name === "string" && m.id.length < 40 && m.name.length < 24).map((m) => ({ ...m, space: typeof m.space === "string" && /^https:\/\/[a-z0-9-]+\.hf\.space$/.test(m.space) ? m.space : undefined, levels: Array.isArray(m.levels) ? m.levels.filter((l) => l === "base" || l === "high") : undefined, maxReply: Number.isFinite(m.maxReply) ? Math.min(m.maxReply, 4096) : undefined })).slice(0, 8);
   if (!ms.length) return; modelList = { default: ms.some((m) => m.id === j.default) ? j.default : ms[0].id, models: ms }; store("xenon.models", modelList); renderModels();
 }).catch(() => {});
-$("m-web").onclick = (e) => { e.stopPropagation(); toast("Web search isn't available yet"); };
+$("m-web").onclick = (e) => { e.stopPropagation(); if (!webReal()) return toast("Web search isn't available yet"); const turnOn = !webOn(); localStorage.setItem("web", turnOn ? "1" : "0"); paintWeb(); if (turnOn && webLive && webLive.left) toast(`Web search on, about ${webLive.left} searches left this month`); };
 
 // ---------------------------------------------------------------- voice: speak -> text (done on the Xenon server, nothing is saved)
 const MAX_AUDIO_SECS = 360;
@@ -903,7 +916,7 @@ async function streamInner(regen, prep) {
   try {
     const withSearch = new Set(state.messages.filter((x) => x !== m && x.role === "assistant" && x.search).slice(-2));       // the page already has the chat: send it, so the server needn't fetch it from the far-away database
     const history = JSON.stringify(state.messages.filter((x) => x !== m && x.content).map((x) => ({ role: x.role, content: x.role === "assistant" ? x.content.replace(/<think>[\s\S]*?(<\/think>|$)/g, "").trim() : x.content, ...(withSearch.has(x) ? { search: { query: x.search.query, results: (x.search.results || []).map(({ domain, title, snippet, url }) => ({ domain, title, snippet, url })) } } : {}) })));
-    for await (const msg of chatEvents({ access_token: await token(), chat_id: chatId, regenerate: regen, model: currentModel().id, temperature: s.temperature, top_p: s.top_p, max_reply: Math.max(s.max_reply, currentModel().maxReply || 0), web: false, history, ...chatExtras() })) {
+    for await (const msg of chatEvents({ access_token: await token(), chat_id: chatId, regenerate: regen, model: currentModel().id, temperature: s.temperature, top_p: s.top_p, max_reply: Math.max(s.max_reply, currentModel().maxReply || 0), web: webOn(), history, ...chatExtras() })) {
       if (msg.t === "delta") {
         if (!t0) t0 = performance.now();
         m.content += msg.v;

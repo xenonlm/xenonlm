@@ -238,7 +238,8 @@ class MainView(private val ctx: Context, private val pf: Platform) : Shell(ctx),
     // ---- "+" menu, model menu
     private fun plusMenu() {
         val items = ArrayList<MenuItem>()
-        if (Remote.on("web_search")) items.add(MenuItem(L("Web search"), "globe", kind = "switch", on = false, closeOnTap = false, dim = true) { Toaster.show(L("Web search isn't available yet")) })
+        if (Remote.on("search", false)) items.add(MenuItem(L("Web search"), "globe", kind = "switch", on = App.webOn(), closeOnTap = false, dim = !App.webAvail) { sw -> if (sw == null) Toaster.show(L("Web search is down right now. Try again later.")) else { Prefs.set("web", sw.on); if (sw.on && App.webLeft > 0) Toaster.show(L("Web search on, about {n} searches left this month").replace("{n}", App.webLeft.toString())) } })
+        else if (Remote.on("web_search")) items.add(MenuItem(L("Web search"), "globe", kind = "switch", on = false, closeOnTap = false, dim = true) { Toaster.show(L("Web search isn't available yet")) })
         if (items.isNotEmpty()) { composer.plusOpen(true); Pop.show(composer.plus, items, above = true, minDp = 250, onClose = { composer.plusOpen(false) }) }
     }
     private var genSpace: String? = null
@@ -264,7 +265,7 @@ class MainView(private val ctx: Context, private val pf: Platform) : Shell(ctx),
             if (ok.length() == 0) return@run; modelList = ok; Prefs.set("models", ok.toString()); Prefs.set("modelDefault", j.optString("default")); setModelName(modelLabel(currentModel())); syncSpace()
         }
     }
-    private fun fetchWebAvail() { Bg.run({ Api.models() }) { r -> r.onSuccess { a -> val any = (0 until a.length()).any { a.getJSONObject(it).optBoolean("search") }; App.webAvail = any; Prefs.set("webAvail", any) } } }
+    private fun fetchWebAvail() { Bg.run({ Api.models() }) { r -> r.onSuccess { a -> val any = (0 until a.length()).any { a.getJSONObject(it).optBoolean("search") }; App.webAvail = any; Prefs.set("webAvail", any); App.webLeft = (0 until a.length()).fold(0) { m, i -> maxOf(m, a.getJSONObject(i).optInt("search_left", 0)) }.coerceIn(0, 100000) } } }
     private fun levelName(l: String) = if (l == "base") L("Medium") else l.replaceFirstChar { it.uppercase() }
     private fun effortMenu() {
         val cm = currentModel(); val lv = cm.optJSONArray("levels") ?: return

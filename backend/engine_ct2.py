@@ -6,6 +6,27 @@ from tokenizers import Tokenizer
 
 END_TOKENS = ["<|im_end|>", "<|endoftext|>", "<|im_start|>"]
 
+# "what time is it" / "what's the date" / "what day is it (in Tokyo)": answered exactly from the clock, never guessed by the model
+_ASK_CLOCK = re.compile(r"^\s*(?:hey|hi|ok|so|xenon)?[\s,]*(?:(?:can|could) you (?:tell me )?|do you know |tell me )?(?:what(?:'s| is)|whats)\s+(?:the\s+)?(?:current\s+)?(time|date|day)(?:\s+(?:is it|it is|today|now|right now))*(?:\s+(?:in|at)\s+([a-z .'-]{2,40}?))?(?:\s+(?:now|right now|today))?\s*[?.!]*\s*$"
+                        r"|^\s*(?:(?:can|could) you (?:tell me )?|do you know |tell me )?(?:what\s+)?(time|day)\s+(?:is\s+it|it\s+is)(?:\s+(?:in|at)\s+([a-z .'-]{2,40}?))?(?:\s+(?:now|right now|today))?\s*[?.!]*\s*$"
+                        r"|^\s*(?:what(?:'s| is)\s+)?(today'?s\s+date|the\s+date\s+today)\s*[?.!]*\s*$", re.I)
+def clock_answer(text, ctx):
+    """-> an exact one-line answer for a plain time/date question, else None. Uses the server clock and the person's (validated) time zone."""
+    m = _ASK_CLOCK.match(str(text or "")[:120])
+    if not m or not re.search(r"\b(the|is it|it is|now|today|current)\b|today's", m.group(0), re.I): return None     # "what is time?" is a question about time, not the clock
+    place = (m.group(2) or m.group(4) or "").strip()
+    if place:
+        import search
+        r = search.clock_result(f"time in {place}")
+        return r[0]["snippet"] if r else None                                            # unknown place: let the model (or a search) handle it
+    from datetime import datetime
+    from zoneinfo import ZoneInfo
+    try: zi = ZoneInfo(str((ctx or {}).get("tz") or "UTC"))
+    except Exception: zi = ZoneInfo("UTC")
+    now = datetime.now(zi); what = (m.group(1) or m.group(3) or m.group(5) or "").lower()
+    day = f"{now.strftime('%A')}, {now.day} {now.strftime('%B %Y')}"
+    return f"It's {day}." if ("date" in what or what == "day") else f"It's {now.strftime('%I:%M %p').lstrip('0')} on {day}."
+
 class _Tok:
     """just enough of a transformers tokenizer for the app: tok(text, add_special_tokens=False)['input_ids']"""
     def __init__(self, t): self.t = t
@@ -65,6 +86,9 @@ class Engine:
         yield self.t.decode(gen)
     def respond(self, hist, ctx, web_on, level, search_fn, stop_ev, max_reply=160, temperature=0.3):
         self.decode_n = 0; self.decode_s = 0.0; self.gen_n = 0
+        if hist and hist[-1]["role"] == "user":
+            ans = clock_answer(hist[-1]["content"], ctx)
+            if ans: yield ("delta", ans); yield ("end", {"searched": None}); return
         if self.calc and hist and hist[-1]["role"] == "user":
             import calc
             ans = calc.answer(hist[-1]["content"])

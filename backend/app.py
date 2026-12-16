@@ -624,6 +624,13 @@ async def api_chat(request: Request):
         finally: CHAT_WAITING["n"] -= 1
     return StreamingResponse(gen(), media_type="text/event-stream", headers={"Cache-Control": "no-cache", "X-Accel-Buffering": "no", **cors})
 
+@app.get("/api/search")
+async def api_search_status(request: Request):
+    """{ok, left}: can web search run right now, and about how many searches are left this month (no key, no per-person data). Cached 5 minutes."""
+    origin = request.headers.get("origin", ""); cors = {"Access-Control-Allow-Origin": origin, "Vary": "Origin"} if origin in ALLOWED_ORIGINS else {}
+    q = websearch.quota() if SEARCH_OK else {"ok": False, "left": 0}
+    return Response(json.dumps({"ok": bool(q["ok"]), "left": int(q["left"])}), media_type="application/json", headers={"Cache-Control": "public, max-age=300", **cors})
+
 @app.api(name="check_link", concurrency_limit=8, time_limit=20)
 def check_link(access_token: str, url: str) -> str:
     """'OK' if the link is safe to open, otherwise 'BLOCK'."""
@@ -882,7 +889,8 @@ def delete_account(access_token: str, password: str) -> str:
 @app.api(name="models")
 def models() -> str:
     """List the available models."""
-    return json.dumps([{"id": "xenon-lite", "name": "Xenon Lite", "context": CTX, "max_reply": MAX_REPLY, "search": SEARCH_OK}])
+    q = websearch.quota() if SEARCH_OK else {"ok": False, "left": 0}           # search turns itself off when the key is rejected or the month's free credits run low
+    return json.dumps([{"id": "xenon-lite", "name": "Xenon Lite", "context": CTX, "max_reply": MAX_REPLY, "search": bool(q["ok"]), "search_left": int(q["left"])}])
 
 # ---------------------------------------------------------------- frontend files
 import hashlib
@@ -943,6 +951,7 @@ async def vendor(name: str):
     return Response(open(os.path.join(_WEB, "vendor", name), "rb").read(), media_type="application/javascript", headers={"Cache-Control": "public, max-age=31536000, immutable"})
 
 threading.Thread(target=_fb_prune_loop, daemon=True).start()
+if SEARCH_OK: threading.Thread(target=websearch.sync_usage, args=(True,), daemon=True).start()     # checks the Tavily key and reads this month's real usage (free call)
 demo = app
 if __name__ == "__main__":
     demo.launch(ssr_mode=False)

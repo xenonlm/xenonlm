@@ -86,6 +86,10 @@ check("search off but he tries to search: no raw tag, says search is off", "<sea
 import search as websearch
 check("nano_block trims long snippets and numbers results", websearch.nano_block([{"url": "https://a.com", "title": "A", "content": "w " * 400}]).startswith("[1] a.com | A") and len(websearch.nano_block([{"url": "https://a.com", "title": "A", "content": "w " * 400}])) < 300)
 check("nano_block reports errors plainly", websearch.nano_block([], "search unavailable") == "[search unavailable]" and websearch.nano_block([]) == "No results.")
+out = list(E.respond([{"role": "user", "content": "what time is it?"}], {"tz": "Asia/Dubai"}, False, "mid", None, threading.Event()))
+check("time questions are answered from the clock, not the model", out[0][0] == "delta" and out[0][1].startswith("It's ") and " on " in out[0][1] and out[-1] == ("end", {"searched": None}))
+check("a bad time zone falls back to UTC instead of failing", engine_ct2.clock_answer("what's the date today", {"tz": "../etc"}) is not None)
+check("'what is time' and 'time complexity' go to the model", engine_ct2.clock_answer("what is time", {}) is None and engine_ct2.clock_answer("what is the time complexity of quicksort", {}) is None)
 FakeGen.fail = True
 try: engine_ct2.Engine(d, d); check("a broken CT2 setup fails at load (so the app falls back)", False)
 except RuntimeError: check("a broken CT2 setup fails at load (so the app falls back)", True)

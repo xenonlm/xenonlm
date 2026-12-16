@@ -10,7 +10,7 @@ The app ignores a file that is older than the one it already has, too big, or br
   `"Sign out": "Log out"`
 - `flags`: turn features on or off. `min` and `max` are app version codes; `0` means no limit. Outside that range the app uses its built-in default.
   `"rating": {"on": false, "min": 0, "max": 0}`
-  Known flags: `rating`, `dictation`, `web_search`, `commands`, `support`, `notify_offer` (all on by default), and `forgot_password` (off by default: turn it on only after custom SMTP and the `/app` redirect URL are set in Supabase Auth).
+  Known flags: `rating`, `dictation`, `web_search`, `commands`, `support`, `notify_offer` (all on by default), and `forgot_password` (off by default: turn it on only after custom SMTP and the `/app` redirect URL are set in Supabase Auth). `search` (off by default) makes the + menu's Web search a real switch on the app and the site; with it off, `web_search` only shows the dimmed placeholder. Even with `search` on, the switch dims by itself when the Space reports search can't run (Tavily key rejected or this month's free credits nearly used: see `/api/search` on the Space).
 - `banner`: a dismissible notice above the message box. `url` is optional.
   `{"id": "jan-models", "text": "New models are coming in January.", "url": "https://xenonlm.com/"}`
   Use a new `id` to show it again to people who dismissed an older one.

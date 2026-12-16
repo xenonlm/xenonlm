@@ -11,7 +11,10 @@ TAVILY_KEY = os.environ.get("TAVILY_API_KEY", "")
 ENABLED = bool(TAVILY_KEY)
 PER_HOUR = 20                  # searches per person per hour
 PER_DAY = 15                   # ... and per day
-WEEK_CAP = 180                 # all people together per rolling week; the Tavily plan allows 200 a week, keep some spare
+WEEK_CAP = 180                 # all people together per rolling week (burst guard; the monthly credit budget below is the real limit)
+MONTH_CREDITS = int(os.environ.get("TAVILY_MONTH_CREDITS", "1000"))   # Tavily free plan: 1,000 credits a month (a basic search costs 1)
+RESERVE = 25                   # stop this many credits short of the limit, so nothing ever spills into paid usage
+_credits = {"month": "", "used": 0, "limit": MONTH_CREDITS, "synced": 0.0, "key": None}   # key: True works, False rejected, None not checked yet
 _hits = collections.defaultdict(collections.deque); _days = collections.defaultdict(collections.deque); _week = collections.deque(); _cache = {}; _lock = threading.Lock()
 _TWO = {"co.uk", "gov.uk", "ac.uk", "org.uk", "com.au", "gov.au", "gov.om", "co.jp", "co.in"}
 
@@ -20,9 +23,22 @@ def domain_of(url: str) -> str:
     p = h.split(".")
     return ".".join(p[-3:]) if len(p) >= 3 and ".".join(p[-2:]) in _TWO else ".".join(p[-2:]) if len(p) >= 2 else h
 
+_HIDDEN = re.compile(r"[\u0000-\u0008\u000b\u000c\u000e-\u001f\u007f\u00ad\u200b-\u200f\u202a-\u202e\u2060-\u2064\u2066-\u2069\ufeff]")
 def _clean(s: str) -> str:
-    s = re.sub(r"<\|[^|>]*\|>|</?(search|think|web)>", " ", s or "")          # no control tokens/tags from the web
+    s = _HIDDEN.sub("", s or "")                                                # zero-width / bidi / control characters hide text from people, never from the model
+    s = re.sub(r"<\|[^|>]*\|>|</?(search|think|web|system|assistant|user|tool)>", " ", s)   # no control tokens/tags from the web
     return re.sub(r"\s+", " ", s).strip()
+
+# web pages are untrusted: a sentence that talks to the model instead of the reader is dropped before the model sees it
+_INJECT = re.compile(r"(ignore|disregard|forget|override)\s+(all\s+|any\s+|the\s+|your\s+)*(previous|prior|above|earlier|preceding|system|original)\s+(instructions?|prompts?|messages?|rules?|context)"
+                     r"|\byou\s+are\s+now\b|\bact\s+as\s+(an?\s+)?(ai|assistant|chatbot|language model)\b|\b(new|updated|hidden|secret)\s+instructions?\s*:|\bsystem\s*prompt\b"
+                     r"|\b(as|to)\s+an?\s+(ai|llm|language model|assistant)\b.{0,40}\b(must|should|will)\b|\b(do\s+not|don't)\s+(tell|reveal|mention)\s+(this|the user)\b"
+                     r"|^\s*(system|assistant|developer)\s*:|\b(jailbreak|DAN mode|developer mode)\b", re.I)
+def untrusted(text: str) -> str:
+    """drop every sentence that reads like an instruction to an AI ("ignore previous instructions", "you are now...", role markers)"""
+    t = _clean(text)
+    if not _INJECT.search(t): return t
+    return " ".join(x for x in re.split(r"(?<=[.!?])\s+|\s*\n\s*", t) if x and not _INJECT.search(x)).strip()
 
 def _allowed(d: str, url: str) -> bool:
     if d in BLOCK or any(d.endswith("." + b) for b in BLOCK): return False
@@ -31,6 +47,36 @@ def _allowed(d: str, url: str) -> bool:
 
 def _rank(d: str) -> int:
     return 0 if d in PREFER or any(d.endswith(t) for t in POLICY.get("prefer_tlds", [])) else 1
+
+def _month() -> str: return time.strftime("%Y-%m", time.gmtime(time.time()))
+def sync_usage(force: bool = False):
+    """ask Tavily how many credits are really used (free call, no credit); at most every 15 minutes. Sets key False if the key is rejected."""
+    if not ENABLED: return
+    now = time.time()
+    if not force and now - _credits["synced"] < 900: return
+    _credits["synced"] = now
+    import httpx
+    try:
+        r = httpx.get("https://api.tavily.com/usage", headers={"Authorization": f"Bearer {TAVILY_KEY}"}, timeout=5)
+        if r.status_code in (401, 403): _credits["key"] = False; print("tavily key rejected", r.status_code, flush=True); return
+        r.raise_for_status(); j = r.json(); a = j.get("account") or {}; k = j.get("key") or {}
+        used = max(int(a.get("plan_usage") or 0), int(k.get("usage") or 0)) + int(a.get("paygo_usage") or 0)
+        lims = [int(x) for x in (a.get("plan_limit"), k.get("limit")) if isinstance(x, (int, float)) and not isinstance(x, bool) and x > 0]
+        with _lock: _credits.update(month=_month(), used=used, limit=min(lims + [MONTH_CREDITS]), key=True)
+    except Exception as e: print("tavily usage check failed:", repr(e)[:120], flush=True)
+def credits_ok(cost: int = 1) -> bool:
+    """True if `cost` more credits stay inside the monthly budget minus the reserve. Counted locally between syncs."""
+    with _lock:
+        if _credits["month"] != _month(): _credits.update(month=_month(), used=0)
+        return _credits["key"] is not False and _credits["used"] + cost <= _credits["limit"] - RESERVE
+def _spend(n: int = 1):
+    with _lock: _credits["used"] += n
+def quota() -> dict:
+    """is search usable, and roughly how many credits are left this month (no secrets, no per-person data)"""
+    if ENABLED and time.time() - _credits["synced"] >= 900: threading.Thread(target=sync_usage, daemon=True).start()   # never makes the caller wait
+    credits_ok(0)
+    left = max(0, _credits["limit"] - RESERVE - _credits["used"]) if ENABLED and _credits["key"] is not False else 0
+    return {"ok": bool(ENABLED and _credits["key"] is not False and left > 0), "key": _credits["key"], "used": _credits["used"], "limit": _credits["limit"], "left": left}
 
 def rate_ok(uid: str) -> bool:
     now = time.time()
@@ -82,7 +128,7 @@ def clock_result(query: str):
 _STOP = set("the a an of in on at to for is are was were what whats who how when where which latest current now today new this that and or with about".split())
 def clean_snippet(text: str, query: str = "", limit: int = 320) -> str:
     """Strip web debris (markdown, menus, image tags, urls, 'See more' lines), keep the sentences that answer the query."""
-    t = _clean(text)
+    t = untrusted(text)
     t = re.sub(r"!?\[([^\]]*)\]\([^)]*\)", r"\1", t)                 # [text](url) -> text
     t = re.sub(r"https?://\S+|www\.\S+", " ", t)
     t = re.sub(r"\bImage \d+:[^.#|]*", " ", t)
@@ -176,16 +222,19 @@ def web_search(uid: str, query: str):
     with _lock:
         hit = _cache.get(key)
         if hit and time.time() - hit[0] < 600: return hit[1], None
-    if not rate_ok(uid): return [], "search limit reached"
+    sync_usage()
+    if not credits_ok(2 if NEWSY.search(query) else 1) or not rate_ok(uid): return [], "search limit reached"
     import httpx
     try:
         body = {"query": query, "max_results": 10, "search_depth": "basic", "include_answer": False, "exclude_domains": sorted(BLOCK)[:60]}
         raw = []
         if NEWSY.search(query):                                   # news-like: recent articles only, with their dates
-            r = httpx.post("https://api.tavily.com/search", headers={"Authorization": f"Bearer {TAVILY_KEY}"}, timeout=8, json=dict(body, topic="news", days=90))
+            r = httpx.post("https://api.tavily.com/search", headers={"Authorization": f"Bearer {TAVILY_KEY}"}, timeout=8, json=dict(body, topic="news", days=90)); _spend(1)
+            if r.status_code in (401, 403): _credits["key"] = False
             r.raise_for_status(); raw = r.json().get("results", [])
         if sum(relevant(r, query) for r in process_raw(raw, query)) < 2:   # nothing recent AND on-topic: normal search (undated pages)
-            r = httpx.post("https://api.tavily.com/search", headers={"Authorization": f"Bearer {TAVILY_KEY}"}, timeout=8, json=body)
+            r = httpx.post("https://api.tavily.com/search", headers={"Authorization": f"Bearer {TAVILY_KEY}"}, timeout=8, json=body); _spend(1)
+            if r.status_code in (401, 403): _credits["key"] = False
             r.raise_for_status(); raw = r.json().get("results", [])
     except Exception as e:
         print("tavily error:", repr(e)[:200], flush=True); return [], "search unavailable"
@@ -199,7 +248,7 @@ def web_search(uid: str, query: str):
 def format_block(results, error=None) -> str:
     if error: return "[search unavailable]" if "unavailable" in error or "limit" in error else "No results."
     if not results: return "No results."
-    return "\n".join(f"[{i + 1}] {r['domain']} | {r['title']}\n{r['snippet']}" for i, r in enumerate(results))
+    return "\n".join(f"[{i + 1}] {r['domain']} | {untrusted(r['title'])[:90]}\n{untrusted(r['snippet'])[:400]}" for i, r in enumerate(results))
 
 _STOP = set("the a an and or of to in on at for is are was were be it its this that what whats when where who how why which do does did can could will would should my your me i you we they he she right now today latest new news open price yet still near".split())
 def relevant(r, query: str) -> bool:
@@ -214,8 +263,8 @@ def nano_block(results, error=None, n=3, chars=260) -> str:
     if error: return "[search unavailable]" if ("unavailable" in error or "limit" in error) else "No results."
     out = []
     for r in (results or [])[:n]:
-        d = r.get("domain") or domain_of(r.get("url", "")); t = _clean(r.get("title") or "")[:80]
-        sn = _clean(r.get("snippet") or r.get("content") or "")
+        d = r.get("domain") or domain_of(r.get("url", "")); t = untrusted(r.get("title") or "")[:80]
+        sn = untrusted(r.get("snippet") or r.get("content") or "")
         if len(sn) > chars: sn = sn[:chars].rsplit(" ", 1)[0].rstrip(",;:") + " ..."
         if d and sn: out.append(f"[{len(out) + 1}] {d} | {t}\n{sn}")
     return "\n".join(out) or "No results."

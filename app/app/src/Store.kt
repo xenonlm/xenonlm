@@ -60,8 +60,9 @@ object App {
     var editing: Msg? = null; var editPrefix = ""
     var models: JSONObject? = null
     fun chat(id: String?) = chats.firstOrNull { it.id == id }
-    fun webOn() = false
+    fun webOn() = webAvail && Remote.on("search", false) && Prefs.bool("web", false)
     var webAvail = Prefs.bool("webAvail", true)
+    var webLeft = 0                    // about how many web searches are left this month (server: models "search_left")
     var spaceBase: String? = null      // the Space of the model picked in the composer (null = the default Space)
     fun touch() { Prefs.set("active", System.currentTimeMillis()) }
 }
