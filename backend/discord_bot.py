@@ -1,4 +1,4 @@
-"""Xenon on Discord: answers @mentions and DMs. A plain gateway client (no discord.py), run in one background thread of the Space.
+"""Xenon on Discord: answers @mentions, DMs and the /xenon command (which also works in other DMs and group chats when a person installs the app). A plain gateway client (no discord.py), run in one background thread of the Space.
 Needs only the non-privileged intents GUILD_MESSAGES and DIRECT_MESSAGES: Discord still sends the text of messages that mention the bot and of DMs.
 The token comes from the DISCORD_BOT_TOKEN secret and is never logged. Replies go through reply_fn(key, msgs) -> str, the same engine and limits as the app."""
 import asyncio, collections, json, random, re, threading, time
@@ -47,12 +47,33 @@ def split_reply(text: str) -> list:
         out.append(text[:cut].rstrip()); text = text[cut:].lstrip()
     return out
 
+COMMAND = {"name": "xenon", "type": 1, "description": "Ask Xenon anything",
+           "integration_types": [0, 1], "contexts": [0, 1, 2],             # server and user installs; servers, the bot's DMs, other DMs and group chats
+           "options": [{"type": 3, "name": "prompt", "description": "What you want to ask", "required": True, "min_length": 1, "max_length": MAX_IN}]}
+
+def slash_user(inter: dict) -> str:
+    """the person who ran the command: member.user in a server, user elsewhere"""
+    u = (inter.get("member") or {}).get("user") or inter.get("user") or {}
+    return str(u.get("id", ""))
+
+def slash_prompt(inter: dict) -> str:
+    d = inter.get("data") or {}
+    if inter.get("type") != 2 or d.get("name") != "xenon": return ""
+    v = next((o.get("value") for o in d.get("options") or [] if o.get("name") == "prompt"), "")
+    return clean_question(v if isinstance(v, str) else "", "0")
+
+def slash_reply(prompt: str, answer: str) -> list:
+    """the question as a short quote (others only see "used /xenon"), then the answer, in Discord-sized parts"""
+    q = re.sub(r"\s+", " ", prompt).strip()
+    q = q if len(q) <= 200 else q[:200].rsplit(" ", 1)[0] + " …"
+    return split_reply(f"> {q}\n{(answer or '').strip() or '…'}")
+
 class Bot:
     def __init__(self, token: str, reply_fn, http=None, gateway=None, log=print):
         self._tok = token.strip(); self.reply_fn = reply_fn; self.log = log
         self.http = http or httpx.Client(timeout=15, headers={"Authorization": f"Bot {self._tok}", "User-Agent": "DiscordBot (https://xenonlm.com, 1)"})
         self.gateway = gateway; self.bot_id = ""; self.seq = None; self.session = None; self.resume_url = None
-        self.pool = ThreadPoolExecutor(max_workers=2); self.waiting = 0; self.wlock = threading.Lock(); self.stopped = False
+        self.pool = ThreadPoolExecutor(max_workers=2); self.waiting = 0; self.wlock = threading.Lock(); self.stopped = False; self.registered = False
         self.busy = collections.Counter()               # questions in flight per person: one at a time
 
     def __repr__(self): return "Bot()"                  # never show the token in a log or traceback
@@ -111,6 +132,55 @@ class Bot:
         if full: self.pool.submit(self._send, str(msg.get("channel_id", "")), msg.get("id"), "I'm answering a lot of people right now. Try again in a minute.")
         else: self.pool.submit(self.handle, msg)
 
+    # ---------------- /xenon (works wherever the app is installed: servers, DMs, group chats)
+    def register(self, app_id: str):
+        """creates or updates /xenon globally (a bulk overwrite: it is the bot's only command)"""
+        r = self._rest("PUT", f"/applications/{app_id}/commands", [COMMAND])
+        self.log("discord: /xenon", "registered" if r is not None and r.status_code == 200 else f"not registered ({getattr(r, 'status_code', 'no answer')})")
+
+    def _callback(self, inter, body):
+        return self._rest("POST", f"/interactions/{inter['id']}/{inter['token']}/callback", body)
+
+    def _private(self, inter, text):                           # only the person who ran the command sees it
+        self._callback(inter, {"type": 4, "data": {"content": text, "flags": 64, "allowed_mentions": {"parse": []}}})
+
+    def handle_slash(self, inter: dict, key: str, prompt: str):
+        """runs in a worker thread, after the 'thinking' reply: Nano writes, then the reply is filled in"""
+        app, tok = str(inter.get("application_id", "")), str(inter.get("token", ""))
+        try:
+            try: text = self.reply_fn(key, [{"role": "user", "content": prompt}])
+            except Exception as e:
+                self.log("discord reply error:", type(e).__name__); text = "Something went wrong. Try again."
+            parts = slash_reply(prompt, text)
+            self._rest("PATCH", f"/webhooks/{app}/{tok}/messages/@original", {"content": parts[0], "allowed_mentions": {"parse": []}})
+            for part in parts[1:]: self._rest("POST", f"/webhooks/{app}/{tok}", {"content": part, "allowed_mentions": {"parse": []}})
+        finally:
+            with self.wlock:
+                self.busy[key] -= 1
+                if self.busy[key] <= 0: self.busy.pop(key, None)
+                self.waiting -= 1
+
+    def on_interaction(self, inter: dict):
+        """answers within Discord's 3 seconds: a private note when it can't take the question, otherwise 'Xenon is thinking…'"""
+        user = slash_user(inter); prompt = slash_prompt(inter)
+        if not user.isdigit() or not prompt or not inter.get("id") or not inter.get("token"): return
+        key = "dc:" + user
+        with self.wlock:
+            if self.busy[key]: why = "One question at a time, please. I'm still on your last one."
+            elif self.waiting >= QUEUE_MAX: why = "I'm answering a lot of people right now. Try again in a minute."
+            else: why = None; self.busy[key] += 1; self.waiting += 1
+        if why: return threading.Thread(target=self._private, args=(inter, why), daemon=True).start()
+        def go():
+            r = self._callback(inter, {"type": 5})
+            if r is None or r.status_code >= 300:                   # too late or refused: nothing to fill in
+                with self.wlock:
+                    self.busy[key] -= 1
+                    if self.busy[key] <= 0: self.busy.pop(key, None)
+                    self.waiting -= 1
+                return
+            self.pool.submit(self.handle_slash, inter, key, prompt)
+        threading.Thread(target=go, daemon=True).start()            # outside the worker pool, so a busy model never delays the 3-second answer
+
     # ---------------- gateway
     async def _connect(self, url):
         import websockets
@@ -149,8 +219,12 @@ class Bot:
                         if t == "READY":
                             self.bot_id = str(d["user"]["id"]); self.session = d["session_id"]; self.resume_url = d.get("resume_gateway_url")
                             self.log("discord: connected")
+                            app_id = str((d.get("application") or {}).get("id", ""))
+                            if app_id.isdigit() and not self.registered:
+                                self.registered = True; threading.Thread(target=self.register, args=(app_id,), daemon=True).start()
                         elif t == "RESUMED": self.log("discord: resumed")
                         elif t == "MESSAGE_CREATE": self.on_message(d)
+                        elif t == "INTERACTION_CREATE": self.on_interaction(d)
                     elif op == 11: acked["ok"] = True
                     elif op == 1: await ws.send(json.dumps({"op": 1, "d": self.seq}))
                     elif op == 7: return                                    # Discord asks for a reconnect: resume
