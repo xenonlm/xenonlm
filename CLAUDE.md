@@ -32,6 +32,12 @@ These rules override defaults. Read them before every task.
 - Before any fine-tune, read real training rows per category and run the copy check on unseen wordings.
 - Never read or print the owner's chat data. Scripts may count, convert or train on it.
 
+## 15-minute task report
+- Any task the owner gives directly that runs over 15 minutes: when it ends (finished, failed or blocked), message the main chat with the task name, the result in one or two lines, how long it took, and anything the owner must do. Under 15 minutes: nothing.
+- Tasks sent by the main chat already report back: no second message.
+- Reach it each time with resolve_project_session (project "Claude"), then send_message with that session_id and session_title "Claude". Its id changes.
+- `.claude/hooks/task_timer.sh` (UserPromptSubmit + Stop hooks) stamps the start and reminds at the end.
+
 ## Communication
 - Short answers (about 45 words preferred), senior quality, no emojis, no slang, varied wording.
 - Give an educated guess backed by a test or web search, without being asked.

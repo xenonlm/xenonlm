@@ -3,5 +3,9 @@
     "allow": [
       "Bash(git push origin main)"
     ]
+  },
+  "hooks": {
+    "UserPromptSubmit": [{ "hooks": [{ "type": "command", "command": "sh \"$CLAUDE_PROJECT_DIR/.claude/hooks/task_timer.sh\" start" }] }],
+    "Stop": [{ "hooks": [{ "type": "command", "command": "sh \"$CLAUDE_PROJECT_DIR/.claude/hooks/task_timer.sh\" stop" }] }]
   }
 }

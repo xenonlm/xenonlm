@@ -41,3 +41,4 @@ build/
 .gradle/
 *.log
 .DS_Store
+.claude/.timer/
