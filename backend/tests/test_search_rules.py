@@ -26,4 +26,10 @@ check("Spanish is dropped", S.drop_reason({"snippet": "El precio de la vivienda 
 old = {"domain": "cnbc.com", "title": "Top stocks to buy in 2018", "url": "https://cnbc.com/2018/01/02/x", "snippet": long_en}
 check("a page 3+ years old is dropped for a question about now", S.keep_results([old], "latest top stocks", 2026) == [])
 check("the same page is kept for a history question", S.keep_results([old], "when was lego founded", 2026) == [old])
+hist = {"domain": "onthisday.com", "title": "What happened on December 16 in 1773", "url": "https://onthisday.com/1773/12/16", "snippet": long_en}
+check("a today-in-history search keeps pages with old years", S.keep_results([hist], "December 16 in history today", 2026) == [hist])
+check("births and anniversaries keep old years too", S.keep_results([hist], "famous people born today", 2026) == [hist])
+h19 = dict(hist, title="What happened on December 16, 2019", url="https://onthisday.com/2019/12/16")
+check("a today-in-history search keeps a 2019 page", S.keep_results([h19], "December 16 in history today", 2026) == [h19])
+check("a news search still drops a 2019 page", S.keep_results([h19], "latest news today", 2026) == [])
 sys.exit(0 if ok else 1)

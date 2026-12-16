@@ -257,6 +257,7 @@ _NONEN = set("el la los las una uno unos que del para por con es en se lo como m
 _YEAR = re.compile(r"(?<!\d)(19[5-9]\d|20[0-4]\d)(?!\d)")
 _CODE = set("{}()=;[]<>\\|$")
 _FRESH = re.compile(r"\b(latest|current(?:ly)?|now|today|tonight|tomorrow|this (?:week|weekend|month|year|season)|recent(?:ly)?|news|newest|price|weather|forecast|scores?|stock|exchange rate|president|ceo|prime minister|release date)\b|(?<!\d)20[2-4]\d(?!\d)", re.I)
+_PAST = re.compile(r"\bin history\b|\bhappened\b|\bborn\b|\bbirthdays?\b|\banniversar\w+\b|\bon this (?:day|date)\b|\bthis day in\b", re.I)
 _CLOCK_KEEP = re.compile(r"^(?:current\s+)?(time|date|day)\s+(?:in|at|for)\s+(.+)$", re.I)
 def drop_reason(r, year: int, fresh: bool):
     sn = _clean(r.get("snippet") or r.get("content") or "")
@@ -271,7 +272,8 @@ def drop_reason(r, year: int, fresh: bool):
     return None
 def keep_results(results, query: str = "", year: int = 0):
     if _CLOCK_KEEP.match((query or "").strip().rstrip("?.")) or any(r.get("domain") == "xenonlm.com" for r in results or []): return list(results or [])
-    year = year or datetime.now(timezone.utc).year; fresh = bool(_FRESH.search(query or ""))
+    year = year or datetime.now(timezone.utc).year
+    fresh = bool(_FRESH.search(query or "")) and not _PAST.search(query or "")   # "December 16 in history" wants old pages
     return [r for r in (results or []) if drop_reason(r, year, fresh) is None]
 
 def format_block(results, error=None) -> str:
