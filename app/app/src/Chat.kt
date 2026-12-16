@@ -102,13 +102,13 @@ class MainView(private val ctx: Context, private val pf: Platform) : Shell(ctx),
         dock.viewTreeObserver.addOnGlobalLayoutListener { val h = dock.height + ctx.px(8f); if ((bottomSpacer.layoutParams?.height ?: 0) != h) { list.footerH = h; bottomSpacer.layoutParams = android.widget.AbsListView.LayoutParams(MATCH, h) } }
         Host.dockTop = { dock.height }
     }
-    private fun main_() { this.main = mainLayer; this.scrim = scrimView; this.side = sidebar; onOpenChange = { o -> if (o) sidebar.render() else sidebar.endSelect(); if (o) Bars.push(Pal.DRAWER) else Bars.pop(Pal.DRAWER) }; onEnter = { sidebar.enter() } }
+    private fun main_() { this.main = mainLayer; this.scrim = scrimView; this.side = sidebar; onOpenChange = { o -> if (o) sidebar.render() else { sidebar.endSelect(); if (sidebar.findFocus() != null) { (ctx.getSystemService(Context.INPUT_METHOD_SERVICE) as android.view.inputmethod.InputMethodManager).hideSoftInputFromWindow(windowToken, 0); sidebar.findFocus()?.clearFocus() } }; applyInsets(); if (o) Bars.push(Pal.DRAWER) else Bars.pop(Pal.DRAWER) }; onEnter = { sidebar.enter() } }
     private fun hideKeyboard() { (ctx.getSystemService(Context.INPUT_METHOD_SERVICE) as android.view.inputmethod.InputMethodManager).hideSoftInputFromWindow(windowToken, 0); composer.input.clearFocus() }
 
     private fun applyInsets() {
         topbar.setPadding(ctx.px(8f) + Insets.left, Insets.top, ctx.px(8f) + Insets.right, 0); (topbar.layoutParams as FrameLayout.LayoutParams).height = ctx.px(52f) + Insets.top; topbar.requestLayout()
         topSpacer.layoutParams = android.widget.AbsListView.LayoutParams(MATCH, ctx.px(60f) + Insets.top)
-        dock.setPadding(ctx.px(12f) + Insets.left, ctx.px(8f), ctx.px(12f) + Insets.right, ctx.px(12f) + Insets.bottomOrIme)
+        dock.setPadding(ctx.px(12f) + Insets.left, ctx.px(8f), ctx.px(12f) + Insets.right, ctx.px(12f) + (if (!open && composer.input.hasFocus()) Insets.bottomOrIme else Insets.bottom))
         (netBanner.layoutParams as FrameLayout.LayoutParams).topMargin = Insets.top + ctx.dp(60); (syncBar.layoutParams as FrameLayout.LayoutParams).topMargin = Insets.top
         sidebar.pad()
     }
@@ -121,7 +121,7 @@ class MainView(private val ctx: Context, private val pf: Platform) : Shell(ctx),
         composer.wave.source = { dict?.rec?.levels }
         list.onTouchScroll = { App.touch() }
         list.setOnTouchListener { _, e -> if (e.actionMasked == android.view.MotionEvent.ACTION_DOWN) { hideKeyboard(); App.touch() }; false }
-        composer.input.setOnFocusChangeListener { _, f -> if (f) postDelayed({ if (list.pinned) list.smoothScrollBy(Math.max(0, (list.getChildAt(list.childCount - 1)?.bottom ?: 0) - list.height), 260) }, 280) }
+        composer.onFocus = { f -> applyInsets(); if (f) postDelayed({ if (list.pinned) list.smoothScrollBy(Math.max(0, (list.getChildAt(list.childCount - 1)?.bottom ?: 0) - list.height), 260) }, 280) }
     }
 
     // ================================================================ start / sync

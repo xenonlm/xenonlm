@@ -1,7 +1,12 @@
 const { createClient } = window.supabase;
 
 // the app is exactly as tall as the VISIBLE area (keyboard, browser bars): measured, not guessed, so the message box can never slip off the bottom
-const setVV = () => document.documentElement.style.setProperty("--vvh", Math.round(window.visualViewport?.height || innerHeight) + "px");
+let vvLast = 0;
+const setVV = () => {
+  const h = Math.round(window.visualViewport?.height || innerHeight), a = document.activeElement, sd = document.getElementById("sidebar");
+  if (h < vvLast && a && a.id !== "input" && ((sd && sd.classList.contains("open") && sd.contains(a)) || a.closest?.("dialog[open]"))) return;
+  vvLast = h; document.documentElement.style.setProperty("--vvh", h + "px");
+};
 setVV(); window.visualViewport?.addEventListener("resize", setVV); addEventListener("resize", setVV); addEventListener("orientationchange", () => setTimeout(setVV, 250)); document.addEventListener("visibilitychange", setVV);
 
 const ACT_IDS = ["stats", "copy", "up", "down", "redo", "download"];
@@ -926,7 +931,7 @@ $("full-new").onclick = newChat; $("new-chat").onclick = newChat; $("top-new").o
 // ---------------------------------------------------------------- drawer
 let sideT = 0;
 function openSide() { const sd = $("sidebar"); if (sd.classList.contains("open")) return; sd.classList.add("open", "entering"); $("scrim").classList.add("show"); clearTimeout(sideT); sideT = setTimeout(() => sd.classList.remove("entering"), 700); requestAnimationFrame(sideFade); }
-function closeSide() { $("sidebar").classList.remove("open"); $("scrim").classList.remove("show"); }
+function closeSide() { const sd = $("sidebar"); if (sd.classList.contains("open") && sd.contains(document.activeElement)) document.activeElement.blur(); sd.classList.remove("open"); $("scrim").classList.remove("show"); setVV(); }
 $("open-side").onclick = openSide; $("scrim").onclick = closeSide;
 
 // ---------------------------------------------------------------- installable app: phone-side cache

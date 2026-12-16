@@ -67,6 +67,7 @@ object Rate {
 private const val TOOL_STROKE = 2f
 
 class Composer(ctx: Context) : FrameLayout(ctx) {
+    var onFocus: (Boolean) -> Unit = {}
     val input = CssEdit(ctx); val send: FrameLayout; val plus: FrameLayout
     private val sendIco: Ico; private val upIco: Ico; private val plusIco: Ico; private var morphAt = 0f; private var morphAnim: ValueAnimator? = null; private val col = LinearLayout(ctx); private val editRow = LinearLayout(ctx); private val tools = LinearLayout(ctx)
     private val recBar = LinearLayout(ctx); val wave = WaveView(ctx); private val recTime = text(ctx, "0:00", 14f, Pal.MUTED); private val recLabel = text(ctx, "", 14f, Pal.MUTED); private val recDot = Dot(ctx)
@@ -86,7 +87,7 @@ class Composer(ctx: Context) : FrameLayout(ctx) {
         input.inputType = android.text.InputType.TYPE_CLASS_TEXT or android.text.InputType.TYPE_TEXT_FLAG_MULTI_LINE or android.text.InputType.TYPE_TEXT_FLAG_CAP_SENTENCES
         input.imeOptions = EditorInfo.IME_FLAG_NO_EXTRACT_UI; input.filters = arrayOf(InputFilter.LengthFilter(8000)); input.isVerticalScrollBarEnabled = false
         input.addTextChangedListener(object : android.text.TextWatcher { override fun beforeTextChanged(s: CharSequence?, a: Int, b: Int, c: Int) {}; override fun onTextChanged(s: CharSequence?, a: Int, b: Int, c: Int) {}; override fun afterTextChanged(s: android.text.Editable?) { onTextChanged() } })
-        input.setOnFocusChangeListener { _, f -> tintTo(if (f) Pal.FAINT else Pal.LINE_HI) }
+        input.setOnFocusChangeListener { _, f -> tintTo(if (f) Pal.FAINT else Pal.LINE_HI); onFocus(f) }
         col.addView(input, LinearLayout.LayoutParams(MATCH, WRAP))
         tools.orientation = LinearLayout.HORIZONTAL; tools.gravity = Gravity.CENTER_VERTICAL; tools.setPadding(0, ctx.px(4f), 0, 0); col.addView(tools, LinearLayout.LayoutParams(MATCH, WRAP))
         // every button in the box is the same tool: a 36 S1 circle, a 20 icon in the text colour, 2.0 strokes
