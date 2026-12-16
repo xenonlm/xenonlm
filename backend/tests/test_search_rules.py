@@ -32,4 +32,17 @@ check("births and anniversaries keep old years too", S.keep_results([hist], "fam
 h19 = dict(hist, title="What happened on December 16, 2019", url="https://onthisday.com/2019/12/16")
 check("a today-in-history search keeps a 2019 page", S.keep_results([h19], "December 16 in history today", 2026) == [h19])
 check("a news search still drops a 2019 page", S.keep_results([h19], "latest news today", 2026) == [])
+tonly = {"title": "Oman central bank holds rates steady in December", "url": "https://x.com/a", "snippet": "Oman central bank holds rates steady in December rates December bank central Oman holds steady again today in the news"}
+check("a snippet that only repeats its title is dropped", S.drop_reason(tonly, 2026, False) == "only the title")
+mk = lambda d: {"domain": d, "title": "t", "snippet": "s", "url": "https://" + d + "/x"}
+check("trusted sites rank before unknown ones", S.rank_results([mk("randomblog.com"), mk("reuters.com")], False)[0]["domain"] == "reuters.com")
+check("official sites rank first for plain facts", S.rank_results([mk("randomblog.com"), mk("irs.gov")], False)[0]["domain"] == "irs.gov")
+check("wars and blame questions are disputed", S.disputed("who is to blame for the war in ukraine"))
+check("a tax deadline question is not disputed", not S.disputed("when is the tax filing deadline"))
+out = S.rank_results([mk("rt.com"), mk("cgtn.com"), mk("reuters.com"), mk("bbc.com")], True)
+check("disputed: state media get no boost", out[0]["domain"] in ("reuters.com", "bbc.com"))
+check("disputed: top two come from different outlets", len({r["domain"] for r in out[:2]}) == 2)
+check("disputed: the top two are not both official or state", not (S.official_or_state(out[0]["domain"]) and S.official_or_state(out[1]["domain"])))
+check("ranking never drops a result", len(out) == 4 and len(S.rank_results([], True)) == 0)
 sys.exit(0 if ok else 1)
+

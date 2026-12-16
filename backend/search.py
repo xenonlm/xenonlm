@@ -247,7 +247,7 @@ def web_search(uid: str, query: str):
     from concurrent.futures import ThreadPoolExecutor
     with ThreadPoolExecutor(max(1, len(res))) as ex: oks = list(ex.map(lambda r: url_safe(r.get("url", "")), res))
     res = [dict(r, safe=True) for r, ok in zip(res, oks) if ok]                 # unsafe links never reach the model or the screen
-    res = keep_results(res, query)                                               # short, repetitive, code, non-English or stale pages never reach the model
+    res = rank_results(keep_results(res, query), disputed(query))                # short, repetitive, code, non-English or stale pages never reach the model; trusted sources first
     with _lock: _cache[key] = (time.time(), res)
     return res, None
 
@@ -264,6 +264,8 @@ def drop_reason(r, year: int, fresh: bool):
     w = re.findall(r"[a-zA-ZÀ-ɏ]+", sn)
     if len(w) < 15: return "short"
     if len({x.lower() for x in w}) / len(w) < 0.5: return "repeats itself"
+    tw = {x.lower() for x in re.findall(r"[a-zA-ZÀ-ɏ]+", r.get("title") or "")}
+    if tw and len({x.lower() for x in w} - tw) < 6: return "only the title"          # a snippet that just repeats the headline says nothing
     if sum(c in _CODE for c in sn) / max(1, len(sn)) > 0.02 or re.search(r"\b(?:const|var|function|def|return|import)\b[^.]{0,40}[=({]", sn): return "code"
     lw = [x.lower() for x in w]
     if sum(x in _NONEN for x in lw) / len(lw) > 0.06 or sum(not x.isascii() for x in w) / len(w) > 0.05: return "not English"
@@ -275,6 +277,54 @@ def keep_results(results, query: str = "", year: int = 0):
     year = year or datetime.now(timezone.utc).year
     fresh = bool(_FRESH.search(query or "")) and not _PAST.search(query or "")   # "December 16 in history" wants old pages
     return [r for r in (results or []) if drop_reason(r, year, fresh) is None]
+
+# ---------------------------------------------------------------- source ranking (mirror of data-v4-open/search_block.py): trusted sites first; on disputed topics
+# government and state media get no boost and the top two results come from different outlets.
+TRUSTED = set("""wikipedia.org britannica.com reuters.com apnews.com bbc.com bbc.co.uk npr.org pbs.org aljazeera.com dw.com france24.com theguardian.com nytimes.com washingtonpost.com
+ft.com economist.com bloomberg.com wsj.com cnbc.com forbes.com nature.com science.org sciencedirect.com nih.gov who.int un.org unhcr.org unicef.org imf.org worldbank.org oecd.org
+weforum.org pewresearch.org statista.com spglobal.com morningstar.com timeanddate.com weather.com accuweather.com metoffice.gov.uk ourworldindata.org nasa.gov noaa.gov
+irs.gov sec.gov cisa.gov nist.gov europa.eu gov.uk canada.ca gov.au gov.om omannews.gov.om ieee.org acm.org arxiv.org mit.edu stanford.edu harvard.edu ox.ac.uk cam.ac.uk
+nhs.uk cdc.gov mayoclinic.org clevelandclinic.org history.com loc.gov archives.gov smithsonianmag.com nationalgeographic.com eiu.com""".split())
+LOW = set("""youtube.com linkedin.com slideshare.net polymarket.com kalshi.com reddit.com quora.com medium.com substack.com pinterest.com facebook.com instagram.com tiktok.com
+x.com twitter.com scribd.com issuu.com prezi.com coursehero.com studocu.com chegg.com brainly.com answers.com""".split())
+
+
+STATE_MEDIA = set("""rt.com cgtn.com xinhuanet.com news.cn globaltimes.cn chinadaily.com.cn people.cn tass.com tass.ru ria.ru sputnikglobe.com presstv.ir irna.ir tasnimnews.com
+kcna.kp aljazeera.com trtworld.com aa.com.tr wam.ae spa.gov.sa almanar.com.lb telesurenglish.net granma.cu voanews.com rferl.org""".split())
+OFFICIAL = re.compile(r"\.(?:gov|mil)$|\.(?:gov|mil)\.[a-z]{2}$|^(?:gov\.uk|canada\.ca|gov\.au|europa\.eu|gov\.om)$")
+DISPUTED = re.compile(r"\b(?:politic\w*|partisan|left[- ]wing|right[- ]wing|democrats?|republicans?|liberals?|conservatives?|far[- ](?:left|right)|wars?|warfare|conflicts?|invasion|invaded|occupation|occupied|ceasefire|genocide|ethnic cleansing|massacre|terror\w*|insurgen\w*|militants?|airstrikes?|bombing|military|troops|coup|regime|dictator\w*|sanctions?|protests?|riots?|uprising|crackdown|propaganda|censorship|human rights|refugees?|migrants?|migration|immigra\w*|asylum|border (?:crisis|wall|policy)|deportation\w*|abortion|gun (?:control|laws?|rights|ban)|ban(?:ning)? (?:guns|firearms|weapons)|firearms? (?:laws?|ban)|death penalty|policy|policies|government'?s (?:handling|response|role)|israel\w*|palestin\w*|gaza|west bank|hamas|hezbollah|houthis?|ukrain\w*|russia\w*|crimea|taiwan|tibet|xinjiang|uyghurs?|kashmir|nagorno|sudan|yemen|syria\w*|iran\w*|north korea|brexit|nato|tariffs?|trade war)\b|\b(?:causes?|reasons?|blame|fault|solutions?|fix|who is (?:right|to blame)|should (?:the|we|they))\b[^.?!]{0,50}\b(?:inflation|recession|economy|unemployment|crime|poverty|inequality|housing crisis|climate change|global warming|emissions)\b|\b(?:inflation|recession|economy|unemployment|crime|poverty|inequality|housing crisis|climate change|global warming)\b[^.?!]{0,50}\b(?:causes?|reasons?|blame|fault|solutions?|caused)\b", re.I)
+
+
+def disputed(text):
+    return bool(DISPUTED.search(text or ""))
+
+
+def official_or_state(domain):
+    d = (domain or "").lower()
+    return bool(OFFICIAL.search(d)) or d in STATE_MEDIA
+
+
+def trust_tier(domain, contested=False):
+    d = (domain or "").lower()
+    if contested and official_or_state(d):
+        return 1
+    if d in TRUSTED or re.search(r"\.(?:gov|edu|int|mil)$|\.(?:gov|ac|edu)\.[a-z]{2}$", d):
+        return 0
+    return 2 if d in LOW else 1
+
+
+def rank_results(results, contested=False):
+    dom = lambda r: (r.get("domain") or domain_of(r.get("url", ""))).lower()
+    rs = sorted(list(results or []), key=lambda r: trust_tier(dom(r), contested))
+    if not contested or len(rs) < 3:
+        return rs
+    first = rs[0]
+    rest = rs[1:]
+    pick = next((r for r in rest if dom(r) != dom(first) and official_or_state(dom(r)) != official_or_state(dom(first))), None)
+    pick = pick or next((r for r in rest if dom(r) != dom(first)), None)
+    if pick is None:
+        return rs
+    return [first, pick] + [r for r in rest if r is not pick]
 
 def format_block(results, error=None) -> str:
     if error: return "[search unavailable]" if "unavailable" in error or "limit" in error else "No results."
