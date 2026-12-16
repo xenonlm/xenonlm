@@ -951,6 +951,24 @@ async def vendor(name: str):
     return Response(open(os.path.join(_WEB, "vendor", name), "rb").read(), media_type="application/javascript", headers={"Cache-Control": "public, max-age=31536000, immutable"})
 
 threading.Thread(target=_fb_prune_loop, daemon=True).start()
+
+# ---------------------------------------------------------------- Discord: @Xenon mentions and DMs, same model and hourly limit as the app (keyed "dc:<Discord user id>")
+DISCORD_MAX_REPLY = int(os.environ.get("DISCORD_MAX_REPLY", "160"))
+_THINK_RE = re.compile(r"<think>[\s\S]*?(?:</think>|$)")
+def _discord_reply(key, msgs):
+    if OFFLINE or ENGINE is None: return "Xenon isn't available right now. Please check back soon."
+    if not _rate_ok(key): return "You've hit the hourly limit. Try again a bit later."
+    stop_ev = threading.Event(); timer = threading.Timer(150, stop_ev.set); timer.daemon = True; timer.start()   # never hold the model for longer than this
+    text = ""
+    try:
+        with ENGINE.lock:
+            for kind, val in ENGINE.respond(msgs, _x3_context("", "UTC", ""), False, "mid", None, stop_ev, max_reply=max(16, min(DISCORD_MAX_REPLY, MAX_REPLY)), temperature=0.3):
+                if kind == "delta": text += val
+    finally: timer.cancel()
+    text = text.replace("You can turn it on in the + menu (Web search) and ask again.", "It isn't available on Discord yet.")
+    return _THINK_RE.sub("", _dedupe_loop(_fix_tags(text))).strip() or "…"
+if os.environ.get("DISCORD_BOT_TOKEN", "").strip():
+    import discord_bot; discord_bot.start(os.environ["DISCORD_BOT_TOKEN"], _discord_reply)
 if SEARCH_OK: threading.Thread(target=websearch.sync_usage, args=(True,), daemon=True).start()     # checks the Tavily key and reads this month's real usage (free call)
 demo = app
 if __name__ == "__main__":
